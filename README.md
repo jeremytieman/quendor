@@ -7,6 +7,15 @@ Clean-room Z-Machine interpreter targeting:
 
 Shared core, platform UIs. Specs use BCP 14 language.
 
+## Specs
+
+Research drafts: [`docs/spec/`](docs/spec/).
+
+- [Research brief](docs/spec/01-research-brief.md)
+- [Story file and containers (BCP 14)](docs/spec/02-spec-story-file-and-containers.md)
+- [Virtual Z-machine (BCP 14)](docs/spec/03-spec-virtual-z-machine.md)
+- [Open questions and public test corpora](docs/spec/04-open-questions-and-test-corpora.md)
+
 ## Hard rules
 
 - **No Infocom (or other commercial) story files** in this repository — not in git history, not in CI artifacts, not as fixtures.
