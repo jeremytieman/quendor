@@ -32,7 +32,7 @@ Each item is something Standards leave undefined, underspecified, or contested. 
 | Q-STK-1 | Maximum evaluation+call stack size? | §6.3.3 minimum 1024 “usage” units is obsolete; modern terps use 32K–60K words |
 | Q-STK-2 | Unified vs split call/eval stacks? | Either OK if Quetzal round-trips |
 | Q-STK-3 | `store`/`load` when both sides touch var `$00`? | Community: operand order first→last; indirect stack is in-place — edge case when storing *to* stack in-place while *reading* stack as value (forum thread) |
-| Q-STK-4 | V6 user-stack memory layout (growth direction)? | Not explicit in §6.6; confirm against Journey and modern Frotz behaviour |
+| Q-STK-4 | V6 user-stack memory layout (growth direction)? | Not explicit in Standards §6.6. Resolve from Standards text, IFTF Z-Machine-Standard issues, and public fixtures; if still undefined, record a Quendor **MUST** in the decision log. Oracle binaries for behavioural comparison of public tests are fine; reading other interpreters’ source is **not**. |
 | Q-STK-5 | `catch` cookie portability | Quetzal mandates frame count — Quendor **MUST** use that |
 
 ### 1.3 Decoding / opcodes
@@ -99,7 +99,9 @@ Each item is something Standards leave undefined, underspecified, or contested. 
 
 ## 2. Suggested public test corpora (URLs only)
 
-**Do not use commercial Infocom `.z3`/`.z4`/`.z5`/`.z6` game binaries.** Prefer public-domain / freely redistributable tests and modern Inform-compiled public games.
+**Hard rule:** Quendor **MUST NOT** download, store, or redistribute Infocom commercial story binaries (`.z3`/`.z4`/`.z5`/`.z6`/`.dat` anthologies, Lost Treasures extractions, etc.). Prefer public-domain / freely redistributable tests and modern Inform-compiled public games. Grey-area advertising samplers / Mini-Zork: **verify rights** before CI use; **omit when unsure**.
+
+Aligned with research brief §7.
 
 ### 2.1 Interpreter compliance suites (IF Archive)
 
@@ -111,6 +113,8 @@ Index: <https://ifarchive.org/indexes/if-archive/infocom/interpreters/tools/>
 | **Praxix** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/praxix.zip> | General unit tests (Plotkin / Willis); also used with draft 1.2 discussions |
 | **TerpEtude** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/etude.tar.Z> | Andrew Plotkin; I/O-focused; older Spec 0.99 era but still useful |
 | **strictz** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/strictz.z5> | Error-checking strictness (Torbjörn Andersson); source: `strictz.inf` beside it |
+| **Unicode test** (David Kinder / Standards App C) | Locate under IF Archive / interpreter tests; index: <https://www.inform-fiction.org/zmachine/standards/z1point1/appc.html> | Unicode I/O conformance |
+| **ifvms.js test suite** | <https://github.com/curiousdannii/ifvms.js> | Automable JS VM tests |
 
 ### 2.2 Specification documents (authoritative)
 
@@ -122,17 +126,38 @@ Index: <https://ifarchive.org/indexes/if-archive/infocom/interpreters/tools/>
 | Quetzal 1.4 (text on IF Archive) | <https://ifarchive.org/if-archive/infocom/interpreters/specification/savefile_14.txt> |
 | Spec directory | <https://ifarchive.org/indexes/if-archive/infocom/interpreters/specification/> |
 | Maintenance issues | <https://github.com/iftechfoundation/Z-Machine-Standard/issues> |
+| Blorb demos / tooling | <https://eblong.com/zarf/blorb/> |
 
-### 2.3 Public Z-code games for soak testing (non-Infocom)
+### 2.3 Version / packaging matrix checklist (non-Infocom)
 
-Browse freely redistributable Z-code:
+| Corpus | Why | URL / location |
+| --- | --- | --- |
+| **Advent / Colossal Cave** `.z3` / `.z5` / `.z6` / `.z8` | Multi-version matrix without Infocom IP | <https://ifarchive.org/indexes/if-archive/games/zcode/> (`advent.z3`, `Advent.z5`, `advent.z6`, `advent.z8`, …) |
+| **IF Archive `games/zcode`** | Large freely redistributable Inform/etc. set | <https://ifarchive.org/indexes/if-archive/games/zcode/> |
+| **Mysterious Adventures** z6 + Blorb | V6 + Blorb graphics without Infocom | Scott Adams zcode area (`mysterious_z6_blorb.zip` and related) — <https://www.ifarchive.org/if-archive/scott-adams/games/zcode/> |
+| **Blorb demos** (e.g. sensory.blb) | Container / resource load soak | <https://eblong.com/zarf/blorb/> |
+| **Cloak of Darkness** (Inform) | Optional minimal cross-system soak | IFWiki / Roger Firth lineage; Inform sources widely mirrored |
+| **Scott Adams Inform `.z5` sets** | Optional many small V5 files | <https://www.ifarchive.org/if-archive/scott-adams/games/zcode/> |
+| Inform source companions | Rebuild fixtures | <https://ifarchive.org/indexes/if-archive/games/source/inform/> |
 
-- <https://ifarchive.org/indexes/if-archive/games/zcode/>
-- Inform source companions: <https://ifarchive.org/indexes/if-archive/games/source/inform/>
+Prefer titles with explicit freeware/public-domain redistribution terms. Use for soak tests of save/restore, Unicode, timed input, Blorb — **not** as substitutes for CZECH/Praxix.
 
-Prefer titles with explicit freeware/public-domain redistribution terms. Use for soak tests of save/restore, Unicode, timed input — **not** as substitutes for CZECH/Praxix.
+### 2.4 Compiler-generated fixtures (RECOMMENDED long-term)
 
-### 2.4 Optional extension / proposal references (non-authoritative)
+Generate deterministic fixtures under quendor’s license with Inform 6 (`-v3` … `-v8`) and optionally ZILF. Recipe checklist:
+
+1. Install Inform 6; compile minimal harnesses with `-v3`, `-v4`, `-v5`, `-v7`, `-v8` (and `-v6` if graphics host available).
+2. Cover: dictionary/`tokenise`, properties length 1/2, status line (V3), timed `read`, Quetzal round-trip (`catch` frame-count cookies; non-V6 dummy oldest frame).
+3. Store only sources + generated `.z*` under project license; **no** Infocom commercial binaries.
+
+### 2.5 Explicitly out of scope for quendor storage
+
+- Commercial Infocom anthologies / `.dat` dumps / “Lost Treasures” extractions.
+- Collector-only V1/V2 fossils not clearly licensed for redistribution.
+- Beta Infocom curios of unclear rights — Standard may mention them; **do not store**.
+- Grey-area samplers: verify current rights; omit when unsure.
+
+### 2.6 Optional extension / proposal references (non-authoritative)
 
 | Item | URL | Use |
 | --- | --- | --- |
@@ -140,9 +165,9 @@ Prefer titles with explicit freeware/public-domain redistribution terms. Use for
 | Ambiguity forum thread | <https://intfiction.org/t/z-machine-standard-unclear-aspects-ambiguities/64128> | Clarifies community questions |
 | Standards update discussion | <https://intfiction.org/t/updating-the-z-machine-standard-documents/64519> | Process / IFTF GitHub move |
 
-### 2.5 Quetzal validation
+### 2.7 Quetzal validation
 
-Historical Quetzal tooling and sample saves were distributed with the Quetzal package (see Quetzal §9). Prefer generating saves from Quendor/CZECH runs and validating IFF structure (`FORM`/`IFZS`, required chunks) rather than relying on Infocom game saves.
+Historical Quetzal tooling and sample saves were distributed with the Quetzal package (see Quetzal §9). Prefer generating saves from Quendor/CZECH runs and validating IFF structure (`FORM`/`IFZS`, required chunks) rather than relying on Infocom game saves. Self-tests **SHOULD** include: `catch` cookies round-trip as frame counts; non-V6 saves include the dummy oldest frame (Quetzal 1.4 §4 / §6.2).
 
 ---
 
@@ -170,6 +195,15 @@ Until IFTF publishes a superseding release, Quendor treats as authoritative:
   <https://inform-fiction.org/zmachine/standards/quetzal/>
 
 GitHub `iftechfoundation/Z-Machine-Standard` issues inform open questions but are **not** automatically normative.
+
+---
+
+## Document history
+
+| Date (PT) | Change |
+| --- | --- |
+| 2026-08-31 | Initial open questions + public corpora. |
+| 2026-09-06 | PR #1 review: Q-STK-4 clean-room wording; expand §2 corpus per research brief §7. |
 
 ---
 
