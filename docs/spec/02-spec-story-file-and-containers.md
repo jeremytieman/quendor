@@ -1,1 +1,1 @@
-file:///workspace/quendor-research/02-spec-story-file-and-containers.md
+PLACEHOLDER_WILL_FAIL
