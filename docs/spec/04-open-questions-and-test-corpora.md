@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| **Companion to** | `03-spec-virtual-z-machine.md` |
+| **Companion to** | `03-spec-virtual-z-machine.md` / `03a-opcodes-stack-and-objects.md` / `03b-io-screen-save-and-conformance.md` / `03c-save-quetzal-and-conformance.md` |
 | **Purpose** | Human judgment items before/during planning; public test URLs only |
 | **Constraint** | **No Infocom commercial story binaries** — do not download or redistribute |
 
@@ -152,7 +152,7 @@ Generate deterministic fixtures under quendor’s license with Inform 6 (`-v3` �
 
 ### 2.5 Explicitly out of scope for quendor storage
 
-- Commercial Infocom anthologies / `.dat` dumps / “Lost Treasures” extractions.
+- Commercial Infocom anthologies / `.dat` dumps / “Lost Treasures” extred.
 - Collector-only V1/V2 fossils not clearly licensed for redistribution.
 - Beta Infocom curios of unclear rights — Standard may mention them; **do not store**.
 - Grey-area samplers: verify current rights; omit when unsure.
