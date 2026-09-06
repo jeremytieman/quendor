@@ -32,3 +32,15 @@
 ## Not changed
 
 - `01-research-brief.md`, root `README.md` (no cross-link updates required).
+
+
+## GitHub push status (2026-09-06 PT)
+
+| Path | Status |
+| --- | --- |
+| `docs/spec/REVIEW-RESPONSE.md` | Pushed to `docs/research-specs` |
+| `docs/spec/04-open-questions-and-test-corpora.md` | Pushed (K, L) |
+| `docs/spec/02-spec-story-file-and-containers.md` | **Local complete**; branch has temporary placeholder — restore from `/workspace/quendor-research/02-…` before merge |
+| `docs/spec/03-spec-virtual-z-machine.md` | **Local complete**; not yet pushed (C–J) |
+
+MCP `push_files` / `create_or_update_file` succeeded for small files (~3–12KB) but ~45–50KB story/VM specs hit size friction. Prefer `gh api` PUT with `base64 -w0` from local paths (see PR #1 comment).
