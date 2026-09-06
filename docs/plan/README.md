@@ -18,3 +18,4 @@ Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android Graphe
 - V6: later **graphics-capable host** phase (not day-one Linux GUI for everything).
 - First playable testing pause: **V3** — feature carve-out deferred until after this plan is reviewed.
 - Clean-room from `docs/spec/`; no Infocom/commercial story binaries in repo/CI.
+- **Functionality over standards** when Standard is vague/silent or would break games; log deviations.
