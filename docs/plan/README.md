@@ -4,7 +4,8 @@ Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android Graphe
 
 | File | Contents |
 |------|----------|
-| [`01-implementation-plan.md`](01-implementation-plan.md) | Goals, architecture, phased V1–8 + Blorb roadmap, conformance, tests, layout/CI, risks, PR sequence |
+| [`01-implementation-plan.md`](01-implementation-plan.md) | Goals, architecture, roadmap, conformance, tests |
+| [`02-milestones-and-risks.md`](02-milestones-and-risks.md) | Repo/CI layout, risks, PR milestones, languages |
 
 **Normative specs:** [`../spec/`](../spec/) (Standards 1.1 / Quetzal 1.4 / Blorb 2.0.5 via Quendor BCP 14 docs).
 
