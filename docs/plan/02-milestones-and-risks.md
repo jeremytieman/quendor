@@ -10,6 +10,7 @@
 quendor/
   docs/spec/          # normative (exists)
   docs/plan/          # this plan
+  docs/decisions/     # decision-log entries (Standard deviations, Q-* resolutions)
   core/               # C++ quendor-core
   hosts/linux-tui/    # CLI/TUI
   hosts/android/      # Kotlin + NDK
@@ -50,6 +51,8 @@ Every change: branch → PR → human review on GitHub. Prefer small vertical sl
 | --- | --- |
 | Clean-room contamination | Spec-only reading list; no terp source in contributor workflow; decision log for ambiguities |
 | Accidental Infocom binaries | CI denylist; fetcher allowlist; docs hard rule |
+| Blind Standard-purism breaking games | **Functionality-over-standards** (§1.4): clear Standard obeyed when it does not prevent play; otherwise log deviation + fixture |
+| Treating unpublished IFTF notes as law | Adopt only when helpful and explicitly logged |
 | V6 underestimation | Explicit P7/P8; honest capability bits; TUI never claims full V6 |
 | Android storage / GrapheneOS friction | SAF early; study Fabularium/Parchment patterns as **product** prior art only |
 | Spec underspecification | Already tightened in PR #1 follow-ups; remaining Q-* tracked |
@@ -61,7 +64,7 @@ Every change: branch → PR → human review on GitHub. Prefer small vertical sl
 2. **V6 graphics host UX:** SDL2 desktop vs Android-first canvas vs both? (Host existence decided; stack TBD at P8 kickoff.)
 3. **Sound on Linux TUI:** Required for “+sound” profile before P8, or defer all audio to Android + later?
 4. **License for Quendor code** (MIT vs Apache-2.0 vs other) — pick before external contributors.
-5. **Interpreter number / Beyond Zork quirks** (Q-HDR-2 / Q-SCR-6): generous compatibility vs strict Standard?
+5. **Interpreter number / Beyond Zork quirks** (Q-HDR-2 / Q-SCR-6): generous compatibility vs strict Standard? (Apply §1.4 — functionality first.)
 6. **Multi-undo** (Q-SAV-2): single Standards undo vs multiple levels for players?
 
 Ask CoS (not ad-hoc in random PRs) when a phase is blocked on these.
@@ -107,6 +110,7 @@ No strong case is made here for Rust/Go/Swift in the core; C++ remains the defau
 | Date (PT) | Change |
 | --- | --- |
 | 2026-09-06 | Initial implementation plan draft from specs + CoS constraints; V6 later graphics host locked; V3 pause carve-out deferred. |
+| 2026-09-06 | Added functionality-over-standards as first-class policy (§1.4 / §4.0). |
 
 ---
 
