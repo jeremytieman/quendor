@@ -15,6 +15,7 @@ Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android Graphe
 **Decisions locked for this draft**
 
 - Languages: C++ shared core; Ruby OK for tooling/tests.
+- **One portable Z-machine core** for Linux + Android; only display/thin host I/O is OS-dependent (no duplicate VM).
 - Linux: TUI/CLI first and lasting for text-capable games.
 - V6: later **graphics-capable host** phase (not day-one Linux GUI for everything).
 - First playable testing pause: **V3** — feature carve-out deferred until after this plan is reviewed.
