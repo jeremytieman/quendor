@@ -113,7 +113,7 @@ Index: <https://ifarchive.org/indexes/if-archive/infocom/interpreters/tools/>
 | **Praxix** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/praxix.zip> | General unit tests (Plotkin / Willis); also used with draft 1.2 discussions |
 | **TerpEtude** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/etude.tar.Z> | Andrew Plotkin; I/O-focused; older Spec 0.99 era but still useful |
 | **strictz** | <https://ifarchive.org/if-archive/infocom/interpreters/tools/strictz.z5> | Error-checking strictness (Torbjörn Andersson); source: `strictz.inf` beside it |
-| **Unicode test** (David Kinder / Standards App C) | Locate under IF Archive / interpreter tests; index: <https://www.inform-fiction.org/zmachine/standards/z1point1/appc.html> | Unicode I/O conformance |
+| **Unicode test** (David Kinder) | Package: <https://ifarchive.org/if-archive/infocom/interpreters/frotz/WindowsFrotz.zip> — members `Examples/Unicode.z5` and `Examples/Unicode.inf`. App C map: <https://www.inform-fiction.org/zmachine/standards/z1point1/appc.html> | Unicode I/O / `@check_unicode` / `@print_unicode` |
 | **ifvms.js test suite** | <https://github.com/curiousdannii/ifvms.js> | Automable JS VM tests |
 
 ### 2.2 Specification documents (authoritative)
@@ -152,7 +152,7 @@ Generate deterministic fixtures under quendor’s license with Inform 6 (`-v3` �
 
 ### 2.5 Explicitly out of scope for quendor storage
 
-- Commercial Infocom anthologies / `.dat` dumps / “Lost Treasures” extred.
+- Commercial Infocom anthologies / `.dat` dumps / “Lost Treasures” extractions.
 - Collector-only V1/V2 fossils not clearly licensed for redistribution.
 - Beta Infocom curios of unclear rights — Standard may mention them; **do not store**.
 - Grey-area samplers: verify current rights; omit when unsure.
@@ -204,6 +204,7 @@ GitHub `iftechfoundation/Z-Machine-Standard` issues inform open questions but ar
 | --- | --- |
 | 2026-08-31 | Initial open questions + public corpora. |
 | 2026-09-06 | PR #1 review: Q-STK-4 clean-room wording; expand §2 corpus per research brief §7. |
+| 2026-09-06 | PR #1 nits: pin Unicode test to WindowsFrotz.zip `Examples/Unicode.z5`; fix `03b`→`02a` cross-links. |
 
 ---
 

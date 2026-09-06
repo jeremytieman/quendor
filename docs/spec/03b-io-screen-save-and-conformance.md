@@ -112,7 +112,7 @@ Font IDs (Standards §8.1.2):
 
 ## 11. Input (line, character, timed)
 
-Cross-link: story-file lexical split/encode/search lives in `02-spec-story-file-and-containers.md` §10.5; **parse-buffer writes and full `read`/`tokenise`/`encode_text` algorithms are normative only here** (§11.1).
+Cross-link: story-file lexical split/encode/search lives in `02a-text-objects-and-dictionary.md` §10.5; **parse-buffer writes and full `read`/`tokenise`/`encode_text` algorithms are normative only here** (§11.1).
 
 ### 11.1 `read` / `sread` / `aread` / lexical analysis / `tokenise` / `encode_text` (normative)
 
@@ -174,13 +174,13 @@ In Versions 5+, if the parse-buffer operand is **zero**, lexical analysis **MUST
 
 #### 11.1.5 Lexical analysis algorithm (MUST)
 
-Uses the dictionary at header `$08` unless `tokenise` supplies another (see §11.1.6). Separators come from that dictionary’s header (`02` §10.2).
+Uses the dictionary at header `$08` unless `tokenise` supplies another (see §11.1.6). Separators come from that dictionary’s header (`02a` §10.2).
 
 1. **Split** the text into words (Standards §13.6.1):
    - Spaces (ZSCII 32) divide words and are otherwise ignored.
    - Each word-separator character is its **own** word.
    - Example: `"fred,go fishing"` → `fred` / `,` / `go` / `fishing`.
-2. **Encode** each word via dictionary encoding (`02` §8.8 / Standards §3.7): lower case; **no** abbreviations; pad with Z-character **5**; length **6** Z-characters (V1–3) or **9** (V4+); leave multi-Z-char constructions incomplete if they do not fit; V1–2 use shift-lock 4/5 when the next two characters share an alphabet.
+2. **Encode** each word via dictionary encoding (`02a` §8.8 / Standards §3.7): lower case; **no** abbreviations; pad with Z-character **5**; length **6** Z-characters (V1–3) or **9** (V4+); leave multi-Z-char constructions incomplete if they do not fit; V1–2 use shift-lock 4/5 when the next two characters share an alphabet.
 3. **Search** the dictionary (binary search is appropriate for the sorted main dictionary; user dictionaries with negative entry counts are unsorted — linear search).
 4. **Write** parse records per §11.1.4 (dict address 0 if not found, unless `tokenise` flag says otherwise).
 
