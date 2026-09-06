@@ -1,6 +1,6 @@
 # Quendor implementation plan (Part 2)
 
-> Continuation of [`01-implementation-plan.md`](01-implementation-plan.md).
+> Continuation of [`01-implementation-plan.md`](01-implementation-plan.md) / [`01b-conformance-and-tests.md`](01b-conformance-and-tests.md).
 
 ## 6. Repo layout, build, CI sketch
 
@@ -11,19 +11,21 @@ quendor/
   docs/spec/          # normative (exists)
   docs/plan/          # this plan
   docs/decisions/     # decision-log entries (Standard deviations, Q-* resolutions)
-  core/               # C++ quendor-core
-  hosts/linux-tui/    # CLI/TUI
-  hosts/android/      # Kotlin + NDK
-  hosts/graphics/     # later V6-capable host (stub until P8)
+  core/               # C++ quendor-core (ONLY Z-machine implementation; portable)
+  hosts/linux-tui/    # thin TUI/CLI host_port adapter
+  hosts/android/      # thin Android host_port adapter (Kotlin + NDK)
+  hosts/graphics/     # later V6-capable host_port adapter (stub until P8)
   tools/              # Ruby: fetch, fixtures, harness
   fixtures/generated/ # Inform/ZILF outputs (no Infocom commercial)
   .github/workflows/  # build + test
 ```
 
+There is **one** VM under `core/`. Hosts must not reimplement opcodes, objects, text, or save logic.
+
 ### 6.2 Build
 
 - CMake (or Meson) for `core` + `linux-tui`; C++17 or C++20 — pick one in P0 and stick to it.
-- Android: Gradle + CMake/NDK linking `quendor-core`.
+- Android: Gradle + CMake/NDK **linking the same** `quendor-core`.
 - Sanitizers in Debug CI jobs (ASan/UBSan) for core.
 
 ### 6.3 CI (GitHub Actions)
@@ -33,7 +35,7 @@ quendor/
 | `build-core-linux` | Configure + build + unit tests |
 | `ruby-harness` | Bundle + run fixture/oracle scripts |
 | `fetch-corpora` | Optional scheduled/allowlisted download into cache (never upload Infocom) |
-| `android-assemble` | Assemble sideload APK (no Play requirement) |
+| `android-assemble` | Assemble sideload APK linking shared core (no Play requirement) |
 
 **Artifact policy:** Build outputs and public fixtures only. Fail CI if a path matches known Infocom commercial patterns or if fetch hits a denylist.
 
@@ -53,6 +55,7 @@ Every change: branch → PR → human review on GitHub. Prefer small vertical sl
 | Accidental Infocom binaries | CI denylist; fetcher allowlist; docs hard rule |
 | Blind Standard-purism breaking games | **Functionality-over-standards** (§1.4): clear Standard obeyed when it does not prevent play; otherwise log deviation + fixture |
 | Treating unpublished IFTF notes as law | Adopt only when helpful and explicitly logged |
+| Accidental per-platform VM forks | Architecture MUST: one `core/`; hosts are adapters only; review PRs that touch both |
 | V6 underestimation | Explicit P7/P8; honest capability bits; TUI never claims full V6 |
 | Android storage / GrapheneOS friction | SAF early; study Fabularium/Parchment patterns as **product** prior art only |
 | Spec underspecification | Already tightened in PR #1 follow-ups; remaining Q-* tracked |
@@ -81,7 +84,7 @@ Ask CoS (not ad-hoc in random PRs) when a phase is blocked on these.
 | M3 | Linux TUI stub + streams + V3 status + read/parse | Toward pause |
 | M4 | Quetzal + undo + restart | |
 | **M-pause** | **User-defined V3 playable checklist** | Separate short decision PR |
-| M5 | Android text MVP (dark default, accessible colours, SAF) | Parallelizable after M3 |
+| M5 | Android text MVP linking **same** core (dark default, accessible colours, SAF) | Parallelizable after M3 |
 | M6 | V4–5 / timed / Unicode / styles | |
 | M7 | V7–V8 addressing | |
 | M8 | Blorb + sound | |
@@ -96,9 +99,9 @@ Each milestone may be multiple PRs. Do not merge without review.
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Shared core | **C++** | Control, NDK-friendly, fits VM + Blorb; preferred by project |
+| Shared core | **C++** | Control, NDK-friendly, single library for both hosts |
 | Tooling / tests | **Ruby** | Fast harnesses, fetch scripts, CI glue |
-| Android UI | **Kotlin** | Platform idiomatic; not a second VM |
+| Android UI | **Kotlin** | Platform idiomatic host only — not a second VM |
 | Anything else | **Exception required** | Document in decision log before introducing |
 
 No strong case is made here for Rust/Go/Swift in the core; C++ remains the default.
@@ -109,8 +112,7 @@ No strong case is made here for Rust/Go/Swift in the core; C++ remains the defau
 
 | Date (PT) | Change |
 | --- | --- |
-| 2026-09-06 | Initial implementation plan draft from specs + CoS constraints; V6 later graphics host locked; V3 pause carve-out deferred. |
-| 2026-09-06 | Added functionality-over-standards as first-class policy (§1.4 / §4.0). |
+| 2026-09-06 | Initial implementation plan draft; V6 later graphics host; V3 pause deferred; functionality-over-standards; portable shared-core MUST. |
 
 ---
 
