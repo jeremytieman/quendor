@@ -16,6 +16,10 @@ Research drafts: [`docs/spec/`](docs/spec/).
 - [Virtual Z-machine (BCP 14)](docs/spec/03-spec-virtual-z-machine.md)
 - [Open questions and public test corpora](docs/spec/04-open-questions-and-test-corpora.md)
 
+## Implementation plan
+
+Draft plan (review): [`docs/plan/`](docs/plan/).
+
 ## Hard rules
 
 - **No Infocom (or other commercial) story files** in this repository — not in git history, not in CI artifacts, not as fixtures.
@@ -24,4 +28,4 @@ Research drafts: [`docs/spec/`](docs/spec/).
 
 ## Status
 
-Early planning. Research and specifications first.
+Specs on `master`. Implementation plan under review on branch `docs/implementation-plan` (`docs/plan/`). No interpreter code yet.

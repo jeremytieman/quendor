@@ -1,0 +1,19 @@
+# Quendor implementation plan
+
+Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android GrapheneOS; shared C++ core).
+
+| File | Contents |
+|------|----------|
+| [`01-implementation-plan.md`](01-implementation-plan.md) | Goals, architecture, phased V1–8 + Blorb roadmap, conformance, tests, layout/CI, risks, PR sequence |
+
+**Normative specs:** [`../spec/`](../spec/) (Standards 1.1 / Quetzal 1.4 / Blorb 2.0.5 via Quendor BCP 14 docs).
+
+**Status:** Draft for review. No interpreter code in this PR.
+
+**Decisions locked for this draft**
+
+- Languages: C++ shared core; Ruby OK for tooling/tests.
+- Linux: TUI/CLI first and lasting for text-capable games.
+- V6: later **graphics-capable host** phase (not day-one Linux GUI for everything).
+- First playable testing pause: **V3** — feature carve-out deferred until after this plan is reviewed.
+- Clean-room from `docs/spec/`; no Infocom/commercial story binaries in repo/CI.
