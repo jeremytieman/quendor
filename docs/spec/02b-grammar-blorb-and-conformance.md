@@ -1,6 +1,6 @@
 # Quendor Specification: Z-Machine Story Files and Related Containers (Part 2)
 
-> **Continuation of** [`02-spec-story-file-and-containers.md`](02-spec-story-file-and-containers.md).  
+> **Continuation of** [`02-spec-story-file-and-containers.md`](02-spec-story-file-and-containers.md) / [`02a-text-objects-and-dictionary.md`](02a-text-objects-and-dictionary.md).  
 > This Part 2 covers Grammar/verb tables (§14), Blorb and related containers (§15), loader conformance (§16), OPEN QUESTIONS (§17), references (§18), and document history. Section numbers 14–18 are unchanged from the unsplit document.
 
 ## 14. Grammar / verb tables (as defined per version)
