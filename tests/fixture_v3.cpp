@@ -186,4 +186,53 @@ std::vector<Byte> make_sread_v3() {
   return m;
 }
 
+std::vector<Byte> make_tokenise_v3() {
+  auto m = make_v3_shell();
+  write_dict_look_comma(m);
+  write8(m, kTextBuf, 60);
+  const char* text = "look, go";
+  for (int i = 0; text[i]; ++i) {
+    write8(m, kTextBuf + 1 + i, static_cast<Byte>(text[i]));
+  }
+  write8(m, kTextBuf + 1 + 8, 0);
+  write8(m, kParseBuf, 4);
+  Address pc = kCode;
+  write8(m, pc++, 0xFB);
+  write8(m, pc++, 0x0F);
+  write16(m, pc, static_cast<Word>(kTextBuf));
+  pc += 2;
+  write16(m, pc, static_cast<Word>(kParseBuf));
+  pc += 2;
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_tokenise_flag_v3() {
+  auto m = make_v3_shell();
+  write_dict_look_comma(m);
+  write8(m, kTextBuf, 60);
+  const char* text = "look, go";
+  for (int i = 0; text[i]; ++i) {
+    write8(m, kTextBuf + 1 + i, static_cast<Byte>(text[i]));
+  }
+  write8(m, kTextBuf + 1 + 8, 0);
+  write8(m, kParseBuf, 4);
+  write16(m, kParseBuf + 2 + 8, 0xBEEF);
+  write8(m, kParseBuf + 2 + 8 + 2, 0xAA);
+  write8(m, kParseBuf + 2 + 8 + 3, 0xBB);
+  Address pc = kCode;
+  write8(m, pc++, 0xFB);
+  write8(m, pc++, 0x05);
+  write16(m, pc, static_cast<Word>(kTextBuf));
+  pc += 2;
+  write16(m, pc, static_cast<Word>(kParseBuf));
+  pc += 2;
+  write8(m, pc++, 0);
+  write8(m, pc++, 1);
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
 }  // namespace quendor::test
