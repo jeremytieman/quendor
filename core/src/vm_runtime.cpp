@@ -5,6 +5,30 @@
 
 namespace quendor {
 
+namespace {
+
+// Spec §4.2.3: these opcodes take a variable *number* (not an evaluated value).
+bool operand_is_varnum(const Instruction& insn, int idx) {
+  if (idx < 0 || idx >= insn.operand_count) {
+    return false;
+  }
+  if (insn.count == OpCount::OneOP) {
+    // inc, dec, load
+    return insn.opcode == 5 || insn.opcode == 6 || insn.opcode == 14;
+  }
+  if (insn.count == OpCount::TwoOP) {
+    // first operand of dec_chk, inc_chk, store
+    return idx == 0 && (insn.opcode == 4 || insn.opcode == 5 || insn.opcode == 13);
+  }
+  if (insn.count == OpCount::VAR) {
+    // pull
+    return idx == 0 && insn.opcode == 9;
+  }
+  return false;
+}
+
+}  // namespace
+
 bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
   const LoadResult r = load_story_bytes(mem_, std::move(story_bytes));
   if (!r.ok) {
@@ -197,7 +221,12 @@ void Vm::step() {
   const Instruction insn = decode_instruction(mem_, header_, pc_);
   Word ops[8]{};
   for (int i = 0; i < insn.operand_count; ++i) {
-    ops[i] = eval_operand(insn.types[i], insn.operands[i]);
+    if (operand_is_varnum(insn, i)) {
+      // Spec §4.2.3: keep raw variable number (do not read/pop the variable).
+      ops[i] = insn.operands[i];
+    } else {
+      ops[i] = eval_operand(insn.types[i], insn.operands[i]);
+    }
   }
   pc_ = insn.next_pc;
   execute(insn, ops, insn.operand_count);
