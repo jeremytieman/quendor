@@ -57,6 +57,8 @@ struct Instruction {
   bool has_branch = false;
   bool branch_on_true = true;
   int branch_offset = 0;
+  Address branch_pc = 0;  // address of branch bytes (Quetzal IFhd PC for V<=3)
+  Address store_pc = 0;   // address of store byte (Quetzal IFhd PC for V>=4)
   Address text_addr = 0;
   Address next_pc = 0;
 };
