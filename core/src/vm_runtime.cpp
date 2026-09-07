@@ -1,30 +1,38 @@
 #include "quendor/vm.hpp"
+#include "quendor/dictionary.hpp"
 #include "quendor/text.hpp"
 
+#include <cctype>
+#include <cstdio>
 #include <stdexcept>
 
 namespace quendor {
 
 namespace {
 
-// Spec §4.2.3: these opcodes take a variable *number* (not an evaluated value).
 bool operand_is_varnum(const Instruction& insn, int idx) {
   if (idx < 0 || idx >= insn.operand_count) {
     return false;
   }
   if (insn.count == OpCount::OneOP) {
-    // inc, dec, load
     return insn.opcode == 5 || insn.opcode == 6 || insn.opcode == 14;
   }
   if (insn.count == OpCount::TwoOP) {
-    // first operand of dec_chk, inc_chk, store
     return idx == 0 && (insn.opcode == 4 || insn.opcode == 5 || insn.opcode == 13);
   }
   if (insn.count == OpCount::VAR) {
-    // pull
     return idx == 0 && insn.opcode == 9;
   }
   return false;
+}
+
+std::string to_lower_zscii(std::string s) {
+  for (char& c : s) {
+    if (c >= 'A' && c <= 'Z') {
+      c = static_cast<char>(c - 'A' + 'a');
+    }
+  }
+  return s;
 }
 
 }  // namespace
@@ -64,6 +72,12 @@ void Vm::reset() {
   last_error_.clear();
   state_ = RunState::Running;
   rng_state_ = 1;
+  stream1_ = true;
+  stream4_ = false;
+  stream3_.clear();
+  pending_sread_ = false;
+  pending_text_ = 0;
+  pending_parse_ = 0;
   if (mem_.size() >= 0x34) {
     mem_.write8(0x32, 0);
     mem_.write8(0x33, 0);
@@ -91,6 +105,18 @@ RunState Vm::run(std::uint64_t max_instructions) {
     ++n;
   }
   return state_;
+}
+
+bool Vm::provide_input(const std::string& line) {
+  if (!pending_sread_) {
+    return false;
+  }
+  finish_sread(pending_text_, pending_parse_, line);
+  pending_sread_ = false;
+  if (state_ == RunState::NeedInput) {
+    state_ = RunState::Running;
+  }
+  return true;
 }
 
 void Vm::fail(const std::string& msg) {
@@ -198,10 +224,218 @@ void Vm::do_return(Word value) {
   }
 }
 
-void Vm::print_zscii(Word z) { host_.print_char(z); }
+bool Vm::stream2_on() const {
+  if (mem_.size() < 0x12) {
+    return false;
+  }
+  return (mem_.read16(0x10) & 0x0001) != 0;
+}
+
+void Vm::set_stream2(bool on) {
+  if (mem_.size() < 0x12) {
+    return;
+  }
+  Word f = mem_.read16(0x10);
+  if (on) {
+    f = static_cast<Word>(f | 0x0001);
+  } else {
+    f = static_cast<Word>(f & ~static_cast<Word>(0x0001));
+  }
+  mem_.write16(0x10, f);
+}
+
+void Vm::print_zscii(Word z) {
+  if (!stream3_.empty()) {
+    MemStream& top = stream3_.back();
+    if (z <= 255) {
+      mem_.write8(top.table + 2 + top.count, static_cast<Byte>(z & 0xFF));
+      ++top.count;
+    }
+    return;
+  }
+  if (stream1_) {
+    host_.print_char(z);
+  }
+  if (stream2_on()) {
+    host_.transcript_char(z);
+  }
+}
+
+void Vm::print_number(std::int16_t n) {
+  char buf[16];
+  const int len = std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(n));
+  for (int i = 0; i < len; ++i) {
+    print_zscii(static_cast<Word>(static_cast<unsigned char>(buf[i])));
+  }
+}
 
 void Vm::print_zstring(Address byte_addr) {
   decode_ztext(mem_, header_, byte_addr, [&](Word z) { print_zscii(z); });
+}
+
+void Vm::output_stream_op(std::int16_t number, Word table) {
+  if (number == 0) {
+    return;
+  }
+  const bool select = number > 0;
+  const int stream = select ? number : -number;
+  switch (stream) {
+    case 1:
+      stream1_ = select;
+      break;
+    case 2:
+      set_stream2(select);
+      break;
+    case 3:
+      if (select) {
+        if (stream3_.size() >= 16) {
+          fail("stream 3 nesting > 16");
+          return;
+        }
+        MemStream ms;
+        ms.table = table;
+        ms.count = 0;
+        stream3_.push_back(ms);
+      } else {
+        if (stream3_.empty()) {
+          return;
+        }
+        MemStream ms = stream3_.back();
+        stream3_.pop_back();
+        mem_.write16(ms.table, ms.count);
+      }
+      break;
+    case 4:
+      stream4_ = select;
+      break;
+    default:
+      break;
+  }
+}
+
+void Vm::update_status_line() {
+  const int ver = static_cast<int>(header_.version);
+  if (ver < 1 || ver > 3) {
+    return;
+  }
+  if (mem_.size() >= 2 && (mem_.read8(0x01) & 0x10) != 0) {
+    return;
+  }
+
+  const Word obj = mem_.read16(header_.globals + 0);
+  std::string left;
+  if (obj != 0) {
+    try {
+      left = decode_ztext_string(mem_, header_, objects_.short_name_addr(obj));
+    } catch (...) {
+      left.clear();
+    }
+  }
+
+  const Word g1 = mem_.read16(header_.globals + 2);
+  const Word g2 = mem_.read16(header_.globals + 4);
+  std::string right;
+  const bool time_game = (ver >= 3) && (mem_.read8(0x01) & 0x02) != 0;
+  if (time_game) {
+    const int hours24 = static_cast<int>(g1) % 24;
+    const int minutes = static_cast<int>(g2) % 60;
+    int hours12 = hours24 % 12;
+    if (hours12 == 0) {
+      hours12 = 12;
+    }
+    const char* ampm = (hours24 < 12) ? "AM" : "PM";
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d:%02d %s", hours12, minutes, ampm);
+    right = buf;
+  } else {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d/%u", static_cast<int>(static_cast<std::int16_t>(g1)),
+                  static_cast<unsigned>(g2));
+    right = buf;
+  }
+  host_.draw_status(left, right);
+}
+
+void Vm::echo_player_input(const std::string& line) {
+  if (stream2_on()) {
+    for (unsigned char c : line) {
+      host_.transcript_char(c);
+    }
+    host_.transcript_char(13);
+  }
+  if (stream4_) {
+    for (unsigned char c : line) {
+      host_.record_input_char(c);
+    }
+    host_.record_input_char(13);
+  }
+}
+
+void Vm::do_sread(Word text_buf, Word parse_buf) {
+  const int ver = static_cast<int>(header_.version);
+  if (ver <= 3) {
+    update_status_line();
+  }
+  std::string line;
+  if (!host_.read_line(line)) {
+    pending_sread_ = true;
+    pending_text_ = text_buf;
+    pending_parse_ = parse_buf;
+    state_ = RunState::NeedInput;
+    return;
+  }
+  finish_sread(text_buf, parse_buf, line);
+}
+
+void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line) {
+  const int ver = static_cast<int>(header_.version);
+  std::string line = to_lower_zscii(raw_line);
+
+  echo_player_input(line);
+
+  if (ver <= 4) {
+    const Byte maxlen = mem_.read8(text_buf);
+    Byte n = 0;
+    for (char ch : line) {
+      if (n >= maxlen) {
+        break;
+      }
+      mem_.write8(text_buf + 1 + n, static_cast<Byte>(static_cast<unsigned char>(ch)));
+      ++n;
+    }
+    mem_.write8(text_buf + 1 + n, 0);
+  } else {
+    const Byte maxlen = mem_.read8(text_buf);
+    Byte n = 0;
+    for (char ch : line) {
+      if (n >= maxlen) {
+        break;
+      }
+      mem_.write8(text_buf + 2 + n, static_cast<Byte>(static_cast<unsigned char>(ch)));
+      ++n;
+    }
+    mem_.write8(text_buf + 1, n);
+  }
+
+  if (parse_buf != 0) {
+    std::string stored;
+    if (ver <= 4) {
+      for (Address a = text_buf + 1;; ++a) {
+        const Byte b = mem_.read8(a);
+        if (b == 0) {
+          break;
+        }
+        stored.push_back(static_cast<char>(b));
+      }
+    } else {
+      const Byte n = mem_.read8(text_buf + 1);
+      for (Byte i = 0; i < n; ++i) {
+        stored.push_back(static_cast<char>(mem_.read8(text_buf + 2 + i)));
+      }
+    }
+    const auto tokens = lexical_analyse(mem_, header_, header_.dictionary, stored);
+    write_parse_buffer(mem_, parse_buf, tokens);
+  }
 }
 
 Word Vm::random_op(Word range) {
@@ -222,7 +456,6 @@ void Vm::step() {
   Word ops[8]{};
   for (int i = 0; i < insn.operand_count; ++i) {
     if (operand_is_varnum(insn, i)) {
-      // Spec §4.2.3: keep raw variable number (do not read/pop the variable).
       ops[i] = insn.operands[i];
     } else {
       ops[i] = eval_operand(insn.types[i], insn.operands[i]);
