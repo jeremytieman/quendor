@@ -26,6 +26,9 @@ class Vm {
 
   RunState run(std::uint64_t max_instructions = 0);
 
+  /// Complete a pending `sread` after `NeedInput` (or call directly from tests).
+  bool provide_input(const std::string& line);
+
   [[nodiscard]] RunState state() const noexcept { return state_; }
   [[nodiscard]] Address pc() const noexcept { return pc_; }
   [[nodiscard]] const StoryHeader& header() const noexcept { return header_; }
@@ -38,6 +41,9 @@ class Vm {
   [[nodiscard]] Word read_var(Byte var);
   void write_var(Byte var, Word value);
 
+  /// Force status redraw (also used by show_status / before sread).
+  void update_status_line();
+
  private:
   HostPort& host_;
   Memory mem_;
@@ -48,6 +54,20 @@ class Vm {
   RunState state_ = RunState::StoppedQuit;
   std::string last_error_;
   Word rng_state_ = 1;
+
+  // Output streams (03b §9)
+  bool stream1_ = true;
+  bool stream4_ = false;
+  struct MemStream {
+    Address table = 0;
+    Word count = 0;
+  };
+  std::vector<MemStream> stream3_;  // nested <=16
+
+  // Pending sread
+  bool pending_sread_ = false;
+  Word pending_text_ = 0;
+  Word pending_parse_ = 0;
 
   void fail(const std::string& msg);
   void step();
@@ -60,6 +80,15 @@ class Vm {
   void do_return(Word value);
   void print_zstring(Address byte_addr);
   void print_zscii(Word z);
+  void print_number(std::int16_t n);
+
+  void output_stream_op(std::int16_t number, Word table);
+  void do_sread(Word text_buf, Word parse_buf);
+  void finish_sread(Word text_buf, Word parse_buf, const std::string& line);
+  void echo_player_input(const std::string& line);
+
+  [[nodiscard]] bool stream2_on() const;
+  void set_stream2(bool on);
 
   Word random_op(Word range);
 };
