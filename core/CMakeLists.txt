@@ -8,6 +8,7 @@ add_library(quendor_core
   src/dictionary_lex.cpp
   src/objects.cpp
   src/stack.cpp
+  src/quetzal.cpp
   src/decode.cpp
   src/vm_runtime.cpp
   src/vm_execute.cpp
