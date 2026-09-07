@@ -21,6 +21,30 @@ class StdioHost final : public quendor::HostPort {
     }
   }
 
+  void draw_status(const std::string& left, const std::string& right) override {
+    std::fprintf(stderr, "\r\033[7m %-40.40s %8s \033[0m\n", left.c_str(), right.c_str());
+  }
+
+  bool read_line(std::string& out) override {
+    out.clear();
+    if (!std::getline(std::cin, out)) {
+      return false;
+    }
+    return true;
+  }
+
+  void transcript_char(std::uint16_t zscii) override {
+    if (zscii == 13) {
+      std::fputc('\n', stderr);
+    } else if (zscii >= 32 && zscii < 127) {
+      std::fputc(static_cast<int>(zscii), stderr);
+    }
+  }
+
+  void record_input_char(std::uint16_t zscii) override {
+    (void)zscii;
+  }
+
   void fatal(const std::string& message) override {
     std::fprintf(stderr, "quendor: fatal: %s\n", message.c_str());
   }
@@ -56,7 +80,7 @@ int main(int argc, char** argv) {
   }
 
   if (!path) {
-    std::printf("quendor %s — thin Linux host (P1 core)\n", quendor::version());
+    std::printf("quendor %s — thin Linux host (P2 I/O + parse)\n", quendor::version());
     std::printf("Pass a story path to load. See docs/plan/ and docs/decisions/0001.\n");
     usage(argv[0]);
     return 0;
@@ -90,20 +114,33 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  const auto st = vm.run();
-  std::fflush(stdout);
-  switch (st) {
-    case quendor::RunState::StoppedQuit:
-      return 0;
-    case quendor::RunState::NeedInput:
-      std::fprintf(stderr, "\n[stopped: need input — sread is P2]\n");
-      return 0;
-    case quendor::RunState::StoppedError:
-      std::fprintf(stderr, "\n[error] %s\n", vm.last_error().c_str());
-      return 1;
-    case quendor::RunState::Running:
-      std::fprintf(stderr, "\n[stopped: instruction limit]\n");
-      return 0;
+  for (;;) {
+    const auto st = vm.run();
+    std::fflush(stdout);
+    if (st == quendor::RunState::NeedInput) {
+      std::string line;
+      if (!host.read_line(line)) {
+        std::fprintf(stderr, "\n[stopped: EOF on input]\n");
+        return 0;
+      }
+      if (!vm.provide_input(line)) {
+        std::fprintf(stderr, "\n[error] provide_input failed\n");
+        return 1;
+      }
+      continue;
+    }
+    switch (st) {
+      case quendor::RunState::StoppedQuit:
+        return 0;
+      case quendor::RunState::StoppedError:
+        std::fprintf(stderr, "\n[error] %s\n", vm.last_error().c_str());
+        return 1;
+      case quendor::RunState::Running:
+        std::fprintf(stderr, "\n[stopped: instruction limit]\n");
+        return 0;
+      case quendor::RunState::NeedInput:
+        break;
+    }
+    return 0;
   }
-  return 0;
 }
