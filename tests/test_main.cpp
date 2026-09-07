@@ -131,6 +131,34 @@ void test_vm_run_hello() {
   }
 }
 
+void test_vm_varnum_operands() {
+  // Spec §4.2.3: Variable-typed destinations must use the raw operand byte.
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_varnum_v3(), &err), "varnum fixture load");
+  if (!err.empty()) {
+    std::fprintf(stderr, "  load err: %s\n", err.c_str());
+  }
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "varnum vm quit");
+  if (st != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  state err: %s\n", vm.last_error().c_str());
+  }
+
+  const auto g0 = vm.memory().read16(vm.header().globals + 0);
+  const auto g1 = vm.memory().read16(vm.header().globals + 2);
+  const auto g2 = vm.memory().read16(vm.header().globals + 4);
+  // store #16,#42; inc Variable(G00) → 43; store Variable(G00),#7; inc → 8
+  expect(g0 == 8, "G00 after store/inc varnum path");
+  expect(g1 == 8, "G01 from load Variable(G00)");
+  expect(g2 == 9, "G02 from pull");
+  if (g0 != 8 || g1 != 8 || g2 != 9) {
+    std::fprintf(stderr, "  G00=%u G01=%u G02=%u (bug often leaves G00=42)\n",
+                 g0, g1, g2);
+  }
+}
+
 void test_decode_print_quit() {
   auto bytes = quendor::test::make_hello_v3();
   quendor::Memory mem;
@@ -151,6 +179,7 @@ int main() {
   test_stack_catch_cookie();
   test_decode_print_quit();
   test_vm_run_hello();
+  test_vm_varnum_operands();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
