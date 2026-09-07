@@ -39,6 +39,18 @@ class HostPort {
   /// Command script (output stream 4) - player input only.
   virtual void record_input_char(std::uint16_t zscii) { (void)zscii; }
 
+  /// Quetzal save: write IFZS bytes. Return false if cancelled / I/O failure.
+  virtual bool save_quetzal(const std::vector<std::uint8_t>& data) {
+    (void)data;
+    return false;
+  }
+
+  /// Quetzal restore: fill IFZS bytes. Return false if cancelled / I/O failure.
+  virtual bool restore_quetzal(std::vector<std::uint8_t>& out) {
+    (void)out;
+    return false;
+  }
+
   virtual void fatal(const std::string& message) { (void)message; }
 };
 
@@ -52,6 +64,10 @@ class StringHost final : public HostPort {
   std::string status_right;
   std::vector<std::string> input_queue;
   std::size_t input_pos = 0;
+  /// In-memory Quetzal slot for save/restore self-tests.
+  std::vector<std::uint8_t> save_slot;
+  bool save_ok = true;
+  bool restore_ok = true;
 
   void print_char(std::uint16_t zscii) override {
     if (zscii == 13) {
@@ -92,6 +108,22 @@ class StringHost final : public HostPort {
     } else if (zscii >= 32 && zscii < 127) {
       input_script.push_back(static_cast<char>(zscii));
     }
+  }
+
+  bool save_quetzal(const std::vector<std::uint8_t>& data) override {
+    if (!save_ok) {
+      return false;
+    }
+    save_slot = data;
+    return true;
+  }
+
+  bool restore_quetzal(std::vector<std::uint8_t>& out) override {
+    if (!restore_ok || save_slot.empty()) {
+      return false;
+    }
+    out = save_slot;
+    return true;
   }
 
   void fatal(const std::string& message) override {
