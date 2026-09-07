@@ -2,10 +2,11 @@
 
 | Field | Value |
 | --- | --- |
-| **Status** | Draft for review (branch `docs/implementation-plan`) |
+| **Status** | Accepted on `master`; V3 pause carve-out in [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md) |
 | **Normative inputs** | `docs/spec/` (Standards 1.1, Quetzal 1.4, Blorb 2.0.5 elevations) |
 | **Targets** | Linux TUI/CLI; Android (Pixel 10 + Pixel Tablet, GrapheneOS, sideloaded) |
 | **Languages** | **C++** shared core; **Ruby** tooling/tests (other languages need a written exception) |
+| **License** | **MIT** (see repo-root `LICENSE`; decision 0001) |
 
 Continuations: [`01b-conformance-and-tests.md`](01b-conformance-and-tests.md), [`02-milestones-and-risks.md`](02-milestones-and-risks.md).
 
@@ -23,7 +24,8 @@ Continuations: [`01b-conformance-and-tests.md`](01b-conformance-and-tests.md), [
 
 ### 1.2 Non-goals
 
-- Other VMs; Infocom commercial binaries in repo/CI; day-one Linux GUI for all games; copying terp source; carving the V3 pause feature list in this doc (deferred); **duplicate VM per platform**.
+- Other VMs; Infocom commercial binaries in repo/CI; day-one Linux GUI for all games; copying terp source; **duplicate VM per platform**.
+- Narrowing long-term specs to V3 — the testing pause only sequences delivery (see decision 0001).
 
 ### 1.3 Clean-room rules (MUST)
 
@@ -90,11 +92,11 @@ Phases are cumulative.
 
 | Phase | Scope | Host focus |
 | --- | --- | --- |
-| **P0** | Repo/build/CI skeleton; decision-log stub; corpus fetch policy | — |
+| **P0** | Repo/build/CI skeleton; decision-log stub; corpus fetch policy; MIT LICENSE | — |
 | **P1** | Loader, decode, stack/call, objects/props, Z-text print (**include V1/V2 shift-lock** alphabets vs V3+ single shifts) | headless / TUI stub |
 | **P2** | Streams; V1–3 status line / `show_status`; `sread`/parse/`tokenise`; dictionary; V1–V3 text encoding (shift-lock where required) | Linux TUI |
 | **P3** | Quetzal save/restore; restart; verify; App. A error levels; **Ruby harness self-tests:** `catch` cookies round-trip as frame counts; non-V6 dummy oldest frame (Quetzal 1.4 §4 / §6.2) | TUI |
-| **⏸ V3 playable pause** | **Feature carve-out TBD after this plan is reviewed** | TUI + Android text MVP |
+| **⏸ V3 playable pause** | **Decided:** [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md) — Linux one V3 game + Quetzal mid-save → user OK → Android second V3 game | TUI then Android text MVP |
 | **P4** | V4–5 timed input, styles/colours, EXT save/undo, Unicode as claimed; **`set_font` / fonts 1·3·4 and font 2 → store 0** (Beyond Zork; Quendor MUST) | TUI + Android |
 | **P5** | V7–V8 packed addressing (+ V5 semantics) | same |
 | **P6** | Blorb (ZCOD + optional sound); Blorb channel amendment | TUI/Android audio |
@@ -103,7 +105,7 @@ Phases are cumulative.
 
 **Ordering:** Trustworthy VM + V3 text I/O + Quetzal before widening versions; Blorb before multimedia claims; graphics host last so text products are not blocked.
 
-**V3 pause:** Not enumerated here. After plan approval, CoS/user choose the minimum playable V3 slice (likely subset of P1–P3). Do **not** narrow long-term specs to V3.
+**V3 pause (decided):** See [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md). Linux TUI through P0–P3 is in scope for the first green light (Quetzal mid-game save/restore required). Android text MVP follows after user OK. Later versions use the same host cadence when Infocom titles exist; skip only after user verifies their library (**do not assume V4 has zero Infocom**). Long-term specs remain full V1–8 + Blorb.
 
 ---
 

@@ -5,20 +5,19 @@ Clean-room Z-Machine interpreter targeting:
 - Linux TUI (CachyOS and other distros)
 - Android (Pixel 10 and Pixel Tablet on GrapheneOS; sideloaded)
 
-Shared **portable** core, thin platform hosts. Specs use BCP 14 language.
+Shared **portable** core, thin platform hosts. Specs use BCP 14 language. Licensed under **MIT** ([`LICENSE`](LICENSE)).
 
 ## Specs
 
-Research drafts: [`docs/spec/`](docs/spec/).
-
-- [Research brief](docs/spec/01-research-brief.md)
-- [Story file and containers (BCP 14)](docs/spec/02-spec-story-file-and-containers.md)
-- [Virtual Z-machine (BCP 14)](docs/spec/03-spec-virtual-z-machine.md)
-- [Open questions and public test corpora](docs/spec/04-open-questions-and-test-corpora.md)
+[`docs/spec/`](docs/spec/).
 
 ## Implementation plan
 
-Draft plan (review): [`docs/plan/`](docs/plan/).
+[`docs/plan/`](docs/plan/).
+
+## Decisions
+
+[`docs/decisions/`](docs/decisions/) — including the [V3 testing-pause carve-out](docs/decisions/0001-v3-testing-pause.md).
 
 ## Hard rules
 
@@ -29,4 +28,4 @@ Draft plan (review): [`docs/plan/`](docs/plan/).
 
 ## Status
 
-Specs on `master`. Implementation plan under review on branch `docs/implementation-plan` (`docs/plan/`). No interpreter code yet.
+Specs and implementation plan on `master`. V3 pause decision under review. No interpreter code yet.

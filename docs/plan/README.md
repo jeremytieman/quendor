@@ -10,14 +10,16 @@ Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android Graphe
 
 **Normative specs:** [`../spec/`](../spec/) (Standards 1.1 / Quetzal 1.4 / Blorb 2.0.5 via Quendor BCP 14 docs).
 
-**Status:** Draft for review. No interpreter code in this PR.
+**Decisions:** [`../decisions/`](../decisions/) — V3 testing pause: [`0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md).
 
-**Decisions locked for this draft**
+**Status:** Plan accepted on `master`. First playable testing pause carve-out documented in decision 0001.
 
-- Languages: C++ shared core; Ruby OK for tooling/tests.
+**Decisions locked**
+
+- Languages: C++ shared core; Ruby OK for tooling/tests; **MIT** license.
 - **One portable Z-machine core** for Linux + Android; only display/thin host I/O is OS-dependent (no duplicate VM).
 - Linux: TUI/CLI first and lasting for text-capable games.
 - V6: later **graphics-capable host** phase (not day-one Linux GUI for everything).
-- First playable testing pause: **V3** — feature carve-out deferred until after this plan is reviewed.
+- First playable testing pause: **V3** — carve-out in [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md) (Linux one game + Quetzal mid-save → Android second game).
 - Clean-room from `docs/spec/`; no Infocom/commercial story binaries in repo/CI.
-- **Functionality over standards** when Standard is vague/silent or would break games; log deviations.
+- **Functionality over standards** when Standard is vague/silent or would break games; log deviations; elevations not waived.
