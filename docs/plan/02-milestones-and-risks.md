@@ -10,7 +10,7 @@
 quendor/
   docs/spec/          # normative (exists)
   docs/plan/          # this plan
-  docs/decisions/     # decision-log entries (Standard deviations, Q-* resolutions)
+  docs/decisions/     # product decisions + Standard deviation log
   core/               # C++ quendor-core (ONLY Z-machine implementation; portable)
   hosts/linux-tui/    # thin TUI/CLI host_port adapter
   hosts/android/      # thin Android host_port adapter (Kotlin + NDK)
@@ -18,6 +18,7 @@ quendor/
   tools/              # Ruby: fetch, fixtures, harness
   fixtures/generated/ # Inform/ZILF outputs (no Infocom commercial)
   .github/workflows/  # build + test
+  LICENSE             # MIT
 ```
 
 There is **one** VM under `core/`. Hosts must not reimplement opcodes, objects, text, or save logic.
@@ -59,16 +60,17 @@ Every change: branch → PR → human review on GitHub. Prefer small vertical sl
 | V6 underestimation | Explicit P7/P8; honest capability bits; TUI never claims full V6 |
 | Android storage / GrapheneOS friction | SAF early; study Fabularium/Parchment patterns as **product** prior art only |
 | Spec underspecification | Already tightened in PR #1 follow-ups; remaining Q-* tracked |
-| Scope creep before V3 pause | Freeze pause checklist in a short follow-up decision doc |
+| Scope creep before V3 pause | **Closed:** [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md) |
 
 ### 7.2 Open questions for the user (product)
 
-1. **V3 playable pause:** Which features are in/out? (Deferred by design — schedule a review after this plan merges.)
+1. ~~**V3 playable pause**~~ — **Decided:** [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md).
 2. **V6 graphics host UX:** SDL2 desktop vs Android-first canvas vs both? (Host existence decided; stack TBD at P8 kickoff.)
 3. **Sound on Linux TUI:** Required for “+sound” profile before P8, or defer all audio to Android + later?
-4. **License for Quendor code** (MIT vs Apache-2.0 vs other) — pick before external contributors.
+4. ~~**License**~~ — **Decided: MIT** (see repo `LICENSE` and decision 0001).
 5. **Interpreter number / Beyond Zork quirks** (Q-HDR-2 / Q-SCR-6): generous compatibility vs strict Standard? (Apply §1.4 — functionality first.)
 6. **Multi-undo** (Q-SAV-2): single Standards undo vs multiple levels for players?
+7. **Which two V3 titles** for the Linux and Android play-throughs? (User picks; Infocom Treasury for human tests only — never commit.)
 
 Ask CoS (not ad-hoc in random PRs) when a phase is blocked on these.
 
@@ -78,18 +80,14 @@ Ask CoS (not ad-hoc in random PRs) when a phase is blocked on these.
 
 | Milestone | Example PR themes | Notes |
 | --- | --- | --- |
-| M0 | This plan; decision-log file; CI skeleton; `.gitignore` for corpora cache | No VM yet |
+| M0 | Decision log; CI skeleton; `.gitignore` for corpora cache; MIT LICENSE | No VM yet |
 | M1 | `core` skeleton + decode + stack + call | Headless tests |
-| M2 | Objects + text print | |
+| M2 | Objects + text print (incl. V1/V2 shift-lock) | |
 | M3 | Linux TUI stub + streams + V3 status + read/parse | Toward pause |
-| M4 | Quetzal + undo + restart | |
-| **M-pause** | **User-defined V3 playable checklist** | Separate short decision PR |
-| M5 | Android text MVP linking **same** core (dark default, accessible colours, SAF) | Parallelizable after M3 |
-| M6 | V4–5 / timed / Unicode / styles | |
-| M7 | V7–V8 addressing | |
-| M8 | Blorb + sound | |
-| M9 | V6 partial + capability honesty | |
-| M10 | Graphics host + full V6 | Later phase |
+| M4 | Quetzal + restart + self-tests | |
+| **M-pause** | Linux V3 play-through + Quetzal mid-save; then Android + second V3 game | See [`../decisions/0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md) |
+| M5 | Android text MVP linking **same** core (dark default, accessible colours, SAF) | After Linux green light |
+| M6+ | Later versions per Infocom-cadence / verify-before-skip | Same host pattern |
 
 Each milestone may be multiple PRs. Do not merge without review.
 
@@ -102,6 +100,7 @@ Each milestone may be multiple PRs. Do not merge without review.
 | Shared core | **C++** | Control, NDK-friendly, single library for both hosts |
 | Tooling / tests | **Ruby** | Fast harnesses, fetch scripts, CI glue |
 | Android UI | **Kotlin** | Platform idiomatic host only — not a second VM |
+| License | **MIT** | Decision 0001 |
 | Anything else | **Exception required** | Document in decision log before introducing |
 
 No strong case is made here for Rust/Go/Swift in the core; C++ remains the default.
@@ -113,6 +112,7 @@ No strong case is made here for Rust/Go/Swift in the core; C++ remains the defau
 | Date (PT) | Change |
 | --- | --- |
 | 2026-09-06 | Initial implementation plan draft; V6 later graphics host; V3 pause deferred; functionality-over-standards; portable shared-core MUST. |
+| 2026-09-06 | V3 pause + MIT locked in decision 0001; M-pause / open questions updated. |
 
 ---
 
