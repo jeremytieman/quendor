@@ -7,7 +7,7 @@
 
 namespace quendor {
 
-/// One call frame. catch cookie == frames.size() after push (Quetzal prep).
+/// One call frame. catch cookie == frames.size() after push (Quetzal §6.2).
 struct CallFrame {
   Address return_pc = 0;
   Byte num_locals = 0;
@@ -44,6 +44,12 @@ class Stack {
 
   [[nodiscard]] Word read_local_or_stack(Byte var);
   void write_local_or_stack(Byte var, Word value);
+
+  [[nodiscard]] const std::vector<CallFrame>& frames() const noexcept { return frames_; }
+  [[nodiscard]] const std::vector<Word>& eval_stack() const noexcept { return eval_; }
+
+  /// Replace stack state (used by Quetzal restore).
+  void load_state(std::vector<CallFrame> frames, std::vector<Word> eval);
 
  private:
   std::vector<CallFrame> frames_;
