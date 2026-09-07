@@ -82,6 +82,10 @@ void Vm::reset() {
     mem_.write8(0x32, 0);
     mem_.write8(0x33, 0);
   }
+  // Stream 2 tracks Flags2 bit 0
+  if (mem_.size() >= 0x12) {
+    // leave Flags2 as loaded from story
+  }
   if (header_.version == ZVersion::V6) {
     pc_ = 0;
     do_call(static_cast<Word>(header_.initial_pc), nullptr, 0, true, 0);
@@ -247,8 +251,16 @@ void Vm::set_stream2(bool on) {
 void Vm::print_zscii(Word z) {
   if (!stream3_.empty()) {
     MemStream& top = stream3_.back();
+    // Store ZSCII as bytes; newline is 13. Bound to capacity / memory end.
     if (z <= 255) {
-      mem_.write8(top.table + 2 + top.count, static_cast<Byte>(z & 0xFF));
+      if (top.capacity != 0 && top.count >= top.capacity) {
+        return;
+      }
+      const Address addr = top.table + 2 + top.count;
+      if (addr >= mem_.size()) {
+        return;
+      }
+      mem_.write8(addr, static_cast<Byte>(z & 0xFF));
       ++top.count;
     }
     return;
@@ -295,6 +307,13 @@ void Vm::output_stream_op(std::int16_t number, Word table) {
         MemStream ms;
         ms.table = table;
         ms.count = 0;
+        // Max chars writable from table+2 up to static memory (or image end).
+        const Address start = static_cast<Address>(table) + 2;
+        Address limit = header_.static_memory != 0 ? header_.static_memory : mem_.size();
+        if (limit > mem_.size()) {
+          limit = mem_.size();
+        }
+        ms.capacity = (start < limit) ? static_cast<Word>(limit - start) : 0;
         stream3_.push_back(ms);
       } else {
         if (stream3_.empty()) {
@@ -318,6 +337,7 @@ void Vm::update_status_line() {
   if (ver < 1 || ver > 3) {
     return;
   }
+  // Flags1 bit 4 = status unavailable (interpreter capability; 03b §10.2.1) — skip draw.
   if (mem_.size() >= 2 && (mem_.read8(0x01) & 0x10) != 0) {
     return;
   }
@@ -357,6 +377,8 @@ void Vm::update_status_line() {
 }
 
 void Vm::echo_player_input(const std::string& line) {
+  // Host echoes typed characters to the screen (stream 1) while reading.
+  // VM records transcript (stream 2) and command script (stream 4).
   if (stream2_on()) {
     for (unsigned char c : line) {
       host_.transcript_char(c);
@@ -369,6 +391,44 @@ void Vm::echo_player_input(const std::string& line) {
     }
     host_.record_input_char(13);
   }
+}
+
+std::string Vm::read_text_buffer_chars(Word text_buf) const {
+  const int ver = static_cast<int>(header_.version);
+  std::string stored;
+  if (ver <= 4) {
+    for (Address a = text_buf + 1;; ++a) {
+      if (a >= mem_.size()) {
+        break;
+      }
+      const Byte b = mem_.read8(a);
+      if (b == 0) {
+        break;
+      }
+      stored.push_back(static_cast<char>(b));
+    }
+  } else {
+    const Byte n = mem_.read8(text_buf + 1);
+    for (Byte i = 0; i < n; ++i) {
+      const Address a = text_buf + 2 + i;
+      if (a >= mem_.size()) {
+        break;
+      }
+      stored.push_back(static_cast<char>(mem_.read8(a)));
+    }
+  }
+  return stored;
+}
+
+void Vm::do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag) {
+  if (parse_buf == 0) {
+    return;
+  }
+  const Address dict_addr =
+      (dictionary != 0) ? static_cast<Address>(dictionary) : header_.dictionary;
+  const std::string stored = read_text_buffer_chars(text_buf);
+  const auto tokens = lexical_analyse(mem_, header_, dict_addr, stored);
+  write_parse_buffer(mem_, parse_buf, tokens, flag != 0);
 }
 
 void Vm::do_sread(Word text_buf, Word parse_buf) {
@@ -403,8 +463,9 @@ void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line
       mem_.write8(text_buf + 1 + n, static_cast<Byte>(static_cast<unsigned char>(ch)));
       ++n;
     }
-    mem_.write8(text_buf + 1 + n, 0);
+    mem_.write8(text_buf + 1 + n, 0);  // zero terminator
   } else {
+    // V5+ aread layout — P2 primarily targets V1–4; still honour count.
     const Byte maxlen = mem_.read8(text_buf);
     Byte n = 0;
     for (char ch : line) {
@@ -418,23 +479,7 @@ void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line
   }
 
   if (parse_buf != 0) {
-    std::string stored;
-    if (ver <= 4) {
-      for (Address a = text_buf + 1;; ++a) {
-        const Byte b = mem_.read8(a);
-        if (b == 0) {
-          break;
-        }
-        stored.push_back(static_cast<char>(b));
-      }
-    } else {
-      const Byte n = mem_.read8(text_buf + 1);
-      for (Byte i = 0; i < n; ++i) {
-        stored.push_back(static_cast<char>(mem_.read8(text_buf + 2 + i)));
-      }
-    }
-    const auto tokens = lexical_analyse(mem_, header_, header_.dictionary, stored);
-    write_parse_buffer(mem_, parse_buf, tokens);
+    do_tokenise(text_buf, parse_buf, 0, 0);
   }
 }
 
