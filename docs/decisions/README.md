@@ -4,7 +4,7 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 
 | ID | Title | Status |
 | --- | --- | --- |
-| [`0001-v3-testing-pause.md`](0001-v3-testing-pause.md) | V3 testing-pause carve-out + MIT license | Proposed (this PR) |
+| [`0001-v3-testing-pause.md`](0001-v3-testing-pause.md) | V3 testing-pause carve-out + MIT license | Accepted (pending merge of this PR) |
 
 ## Template
 
