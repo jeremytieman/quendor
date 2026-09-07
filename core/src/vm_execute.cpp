@@ -331,6 +331,14 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 4:  // sread
         do_sread(ops[0], (nops > 1) ? ops[1] : 0);
         return;
+      case 0x1b: {  // tokenise (VAR:251) — 03b §11.1.6
+        const Word text = (nops > 0) ? ops[0] : 0;
+        const Word parse = (nops > 1) ? ops[1] : 0;
+        const Word dictionary = (nops > 2) ? ops[2] : 0;
+        const Word flag = (nops > 3) ? ops[3] : 0;
+        do_tokenise(text, parse, dictionary, flag);
+        return;
+      }
       case 5:
         print_zscii(ops[0]);
         return;
