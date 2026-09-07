@@ -19,12 +19,13 @@ Shared **portable** core, thin platform hosts. Specs use BCP 14 language. Licens
 
 [`docs/decisions/`](docs/decisions/) — including the [V3 testing-pause carve-out](docs/decisions/0001-v3-testing-pause.md).
 
-## Build (P0 stub)
+## Build (P1)
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
-./build/hosts/linux-tui/quendor
+ctest --test-dir build --output-on-failure
+./build/hosts/linux-tui/quendor --run path/to/story.z3
 ```
 
 Requires CMake 3.16+ and a C++17 compiler. Optional: `-DQUENDOR_ENABLE_SANITIZERS=ON`.
@@ -42,4 +43,4 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 ## Status
 
-P0 scaffolding: CMake `quendor-core` + Linux TUI stub, corpus policy, decision-log template. Not playable yet.
+**P1 (this branch):** portable `quendor-core` — loader, Z-text (V1/V2 shift-lock + V3+ single-shift), V1–3 objects/properties, stack/call (catch cookie = frame count), instruction decode + V3 opcode subset, CTest suite with synthetic V3 fixture, thin `quendor` host (`--run`). Not yet a full playable TUI (P2: sread/status/dictionary).
