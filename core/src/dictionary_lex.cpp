@@ -135,7 +135,8 @@ std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hd
   return out;
 }
 
-void write_parse_buffer(Memory& mem, Address parse_buf, const std::vector<ParseToken>& tokens) {
+void write_parse_buffer(Memory& mem, Address parse_buf, const std::vector<ParseToken>& tokens,
+                        bool preserve_unknown) {
   const Byte max_words = mem.read8(parse_buf);
   Byte count = 0;
   for (const ParseToken& tok : tokens) {
@@ -143,9 +144,11 @@ void write_parse_buffer(Memory& mem, Address parse_buf, const std::vector<ParseT
       break;
     }
     const Address rec = parse_buf + 2 + static_cast<Address>(count) * 4;
-    mem.write16(rec, static_cast<Word>(tok.dict_addr & 0xFFFF));
-    mem.write8(rec + 2, tok.length);
-    mem.write8(rec + 3, tok.text_pos);
+    if (!(preserve_unknown && tok.dict_addr == 0)) {
+      mem.write16(rec, static_cast<Word>(tok.dict_addr & 0xFFFF));
+      mem.write8(rec + 2, tok.length);
+      mem.write8(rec + 3, tok.text_pos);
+    }
     ++count;
   }
   mem.write8(parse_buf + 1, count);
