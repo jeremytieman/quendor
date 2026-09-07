@@ -20,17 +20,17 @@ ALLOWLIST = [
   {
     name: "czech_0_8.zip",
     url: "https://ifarchive.org/if-archive/infocom/interpreters/tools/czech_0_8.zip",
-    sha256: nil
+    sha256: "d0795723e98563050575c4d3c08fdd29ade2543e132d8190255763e3bf6fef6a"
   },
   {
     name: "praxix.zip",
     url: "https://ifarchive.org/if-archive/infocom/interpreters/tools/praxix.zip",
-    sha256: nil
+    sha256: "c654d656fb426ae1b386e5ab9c44cc5062eade4a8c3bce69c9e61191221501ad"
   },
   {
     name: "strictz.z5",
     url: "https://ifarchive.org/if-archive/infocom/interpreters/tools/strictz.z5",
-    sha256: nil
+    sha256: "2a15122eded657266ea2df07880663c7462d20f263170ede655826d6a52d1cfb"
   }
 ].freeze
 
@@ -40,10 +40,13 @@ DENY_NAMES = %w[
   spellbreaker starcross stationfall suspended
 ].freeze
 
-def deny?(basename)
-  stem = basename.sub(/\.(z[1-8]|dat)\z/i, "")
-  return false if stem == basename
+def commercial_stem?(name)
+  stem = name.sub(/\.(z[1-8]|dat|zip|blorb|zblorb)\z/i, "")
   DENY_NAMES.any? { |n| stem.downcase.start_with?(n) }
+end
+
+def deny?(basename)
+  commercial_stem?(basename)
 end
 
 def plan
@@ -64,7 +67,12 @@ def fetch!
 
     dest = File.join(CACHE_ROOT, entry[:name])
     if File.exist?(dest)
-      puts "skip (exists): #{dest}"
+      data = File.binread(dest)
+      if entry[:sha256]
+        got = Digest::SHA256.hexdigest(data)
+        raise "sha256 mismatch for existing #{entry[:name]}: #{got}" unless got.casecmp?(entry[:sha256])
+      end
+      puts "skip (exists, hash ok): #{dest}"
       next
     end
 
