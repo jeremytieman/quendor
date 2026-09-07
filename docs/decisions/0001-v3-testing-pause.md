@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| **Status** | Accepted (pending merge of this PR) |
+| **Status** | Accepted |
 | **Date** | 2026-09-06 (PT) |
 | **Related** | `docs/plan/` phases P0–P3; M-pause |
 
