@@ -1,6 +1,7 @@
 #include "fixture_v3.hpp"
 
 #include "quendor/decode.hpp"
+#include "quendor/dictionary.hpp"
 #include "quendor/host_port.hpp"
 #include "quendor/loader.hpp"
 #include "quendor/objects.hpp"
@@ -44,9 +45,6 @@ void test_ztext_hello_words() {
   expect(s == "Hello", "decode Hello roundtrip");
   if (s != "Hello") {
     std::fprintf(stderr, "  got \"%s\" (%zu words)\n", s.c_str(), words.size());
-    for (auto w : words) {
-      std::fprintf(stderr, "  word %04x\n", w);
-    }
   }
 }
 
@@ -73,8 +71,8 @@ void test_header_load_smoke() {
   const auto r = quendor::load_story_bytes(mem, bytes);
   expect(r.ok, "load hello v3 ok");
   expect(r.header.version == quendor::ZVersion::V3, "version 3");
-  expect(r.header.initial_pc == 0x0420, "initial pc");
-  expect(r.header.static_memory == 0x0400, "static mem");
+  expect(r.header.initial_pc == 0x04C0, "initial pc");
+  expect(r.header.static_memory == 0x0480, "static mem");
   expect(r.header.packed_factor() == 2, "packed factor 2");
   expect(r.header.unpack_string(0x10) == 0x20, "unpack string");
 }
@@ -88,9 +86,6 @@ void test_objects_props() {
   expect(objs.parent(1) == 0, "obj1 parent 0");
   const auto name = quendor::decode_ztext_string(mem, r.header, objs.short_name_addr(1));
   expect(name == "box", "obj1 short name box");
-  if (name != "box") {
-    std::fprintf(stderr, "  got \"%s\"\n", name.c_str());
-  }
   expect(objs.get_prop(1, 17) == 0x1234, "get_prop 17");
   objs.put_prop(1, 17, 0xABCD);
   expect(objs.get_prop(1, 17) == 0xABCD, "put_prop 17");
@@ -132,14 +127,10 @@ void test_vm_run_hello() {
 }
 
 void test_vm_varnum_operands() {
-  // Spec §4.2.3: Variable-typed destinations must use the raw operand byte.
   quendor::StringHost host;
   quendor::Vm vm(host);
   std::string err;
   expect(vm.load(quendor::test::make_varnum_v3(), &err), "varnum fixture load");
-  if (!err.empty()) {
-    std::fprintf(stderr, "  load err: %s\n", err.c_str());
-  }
   const auto st = vm.run(1000);
   expect(st == quendor::RunState::StoppedQuit, "varnum vm quit");
   if (st != quendor::RunState::StoppedQuit) {
@@ -149,13 +140,11 @@ void test_vm_varnum_operands() {
   const auto g0 = vm.memory().read16(vm.header().globals + 0);
   const auto g1 = vm.memory().read16(vm.header().globals + 2);
   const auto g2 = vm.memory().read16(vm.header().globals + 4);
-  // store #16,#42; inc Variable(G00) → 43; store Variable(G00),#7; inc → 8
   expect(g0 == 8, "G00 after store/inc varnum path");
   expect(g1 == 8, "G01 from load Variable(G00)");
   expect(g2 == 9, "G02 from pull");
   if (g0 != 8 || g1 != 8 || g2 != 9) {
-    std::fprintf(stderr, "  G00=%u G01=%u G02=%u (bug often leaves G00=42)\n",
-                 g0, g1, g2);
+    std::fprintf(stderr, "  G00=%u G01=%u G02=%u\n", g0, g1, g2);
   }
 }
 
@@ -169,6 +158,106 @@ void test_decode_print_quit() {
   expect(insn.text_addr != 0, "embedded text");
 }
 
+void test_dict_encode_and_lookup() {
+  int nw = 0;
+  const auto enc = quendor::encode_dictionary_word("look", quendor::ZVersion::V3, &nw);
+  expect(nw == 2, "V3 dict encode is 2 words");
+  expect((enc[1] & 0x8000) != 0, "end bit on last dict word");
+
+  auto bytes = quendor::test::make_sread_v3();
+  quendor::Memory mem;
+  const auto r = quendor::load_story_bytes(mem, bytes);
+  expect(r.ok, "sread fixture load for dict");
+  const auto dict = quendor::read_dictionary_header(mem, r.header.dictionary);
+  expect(dict.num_entries == 2, "dict has 2 entries");
+  expect(dict.num_separators == 1, "one separator");
+
+  const quendor::Address found = quendor::dictionary_lookup(mem, dict, enc, nw);
+  expect(found != 0, "lookup look");
+  const auto enc_comma = quendor::encode_dictionary_word(",", quendor::ZVersion::V3, &nw);
+  expect(quendor::dictionary_lookup(mem, dict, enc_comma, nw) != 0, "lookup comma");
+  const auto enc_miss = quendor::encode_dictionary_word("xyzzy", quendor::ZVersion::V3, &nw);
+  expect(quendor::dictionary_lookup(mem, dict, enc_miss, nw) == 0, "miss xyzzy");
+}
+
+void test_stream3_memory() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_stream3_v3(), &err), "stream3 load");
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "stream3 quit");
+  if (st != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
+  }
+  expect(host.buffer.empty(), "stream3 suppresses screen");
+  constexpr quendor::Address kStream3 = 0x0460;
+  const auto count = vm.memory().read16(kStream3);
+  expect(count == 2, "stream3 char count == 2");
+  expect(vm.memory().read8(kStream3 + 2) == static_cast<quendor::Byte>('H'), "stream3 'H'");
+  expect(vm.memory().read8(kStream3 + 3) == static_cast<quendor::Byte>('i'), "stream3 'i'");
+  if (count != 2) {
+    std::fprintf(stderr, "  count=%u buffer=[%s]\n", count, host.buffer.c_str());
+  }
+}
+
+void test_show_status() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_status_v3(), &err), "status load");
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "status quit");
+  expect(host.status_left == "box", "status left short name");
+  expect(host.status_right == "80/733", "status right score/turns");
+  if (host.status_left != "box" || host.status_right != "80/733") {
+    std::fprintf(stderr, "  left=[%s] right=[%s]\n", host.status_left.c_str(),
+                 host.status_right.c_str());
+  }
+}
+
+void test_sread_tokenise() {
+  quendor::StringHost host;
+  host.input_queue.push_back("Look, GO");
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_sread_v3(), &err), "sread load");
+  vm.memory().write16(0x10, 1);
+
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "sread quit");
+  if (st != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s state pending?\n", vm.last_error().c_str());
+  }
+
+  constexpr quendor::Address kTextBuf = 0x0400;
+  constexpr quendor::Address kParseBuf = 0x0440;
+
+  expect(vm.memory().read8(kTextBuf + 1) == static_cast<quendor::Byte>('l'), "text[0]=l");
+  expect(vm.memory().read8(kTextBuf + 2) == static_cast<quendor::Byte>('o'), "text[1]=o");
+  expect(vm.memory().read8(kTextBuf + 1 + 8) == 0, "zero terminator");
+
+  const auto nwords = vm.memory().read8(kParseBuf + 1);
+  expect(nwords == 3, "parsed 3 words");
+
+  const auto w0 = vm.memory().read16(kParseBuf + 2);
+  expect(w0 != 0, "word0 dict addr for look");
+  expect(vm.memory().read8(kParseBuf + 4) == 4, "look length 4");
+  expect(vm.memory().read8(kParseBuf + 5) == 0, "look pos 0");
+
+  expect(vm.memory().read8(kParseBuf + 2 + 4 + 2) == 1, "comma length 1");
+  const auto w2dict = vm.memory().read16(kParseBuf + 2 + 8);
+  expect(w2dict == 0, "go not in dict → 0");
+
+  expect(host.transcript.find("look, go") != std::string::npos ||
+             host.transcript.find("look, go\n") != std::string::npos ||
+             host.transcript == "look, go\n",
+         "transcript got input");
+  if (host.transcript != "look, go\n") {
+    std::fprintf(stderr, "  transcript=[%s] nwords=%u\n", host.transcript.c_str(), nwords);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -180,6 +269,10 @@ int main() {
   test_decode_print_quit();
   test_vm_run_hello();
   test_vm_varnum_operands();
+  test_dict_encode_and_lookup();
+  test_stream3_memory();
+  test_show_status();
+  test_sread_tokenise();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
