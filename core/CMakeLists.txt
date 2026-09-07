@@ -7,7 +7,8 @@ add_library(quendor_core
   src/objects.cpp
   src/stack.cpp
   src/decode.cpp
-  src/vm.cpp
+  src/vm_runtime.cpp
+  src/vm_execute.cpp
 )
 
 add_library(quendor::core ALIAS quendor_core)
