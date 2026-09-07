@@ -4,6 +4,7 @@ add_library(quendor_core
   src/header.cpp
   src/loader.cpp
   src/text.cpp
+  src/dictionary.cpp
   src/objects.cpp
   src/stack.cpp
   src/decode.cpp
