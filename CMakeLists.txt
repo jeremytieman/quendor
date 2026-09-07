@@ -13,6 +13,8 @@ option(QUENDOR_ENABLE_SANITIZERS "Enable ASan/UBSan (Debug)" OFF)
 if(QUENDOR_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+  # Some generators drop directory link options; force the runtime onto all targets.
+  link_libraries(-fsanitize=address,undefined)
 endif()
 
 add_subdirectory(core)

@@ -102,18 +102,16 @@ std::vector<Byte> make_varnum_v3() {
 
   Address pc = kCode;
 
-  // Long-form store: Variable G00 (#16), Small 42 — bit6=1,bit5=0,op=13 → 0x4D
-  // First put 42 via small/small so G00 holds a tempting wrong varnum:
   // store Small 16, Small 42 → 0x0D 0x10 0x2A
   write8(m, pc++, 0x0D);
   write8(m, pc++, 0x10);
   write8(m, pc++, 0x2A);
 
-  // inc Variable G00 → 0xA5 0x10  (must bump G00 to 43, not var 42)
+  // inc Variable G00 → 0xA5 0x10
   write8(m, pc++, 0xA5);
   write8(m, pc++, 0x10);
 
-  // Long-form store Variable G00, Small 7 — 0x4D 0x10 0x07 (G00=7)
+  // store Variable G00, Small 7 → 0x4D 0x10 0x07
   write8(m, pc++, 0x4D);
   write8(m, pc++, 0x10);
   write8(m, pc++, 0x07);
@@ -122,24 +120,21 @@ std::vector<Byte> make_varnum_v3() {
   write8(m, pc++, 0xA5);
   write8(m, pc++, 0x10);
 
-  // load Variable G00 → store to G01 (#17): 1OP load 0xAE 0x10, store byte 0x11
+  // load Variable G00 → store G01: 0xAE 0x10 0x11
   write8(m, pc++, 0xAE);
   write8(m, pc++, 0x10);
   write8(m, pc++, 0x11);
 
-  // push #9 (VAR push): 0xC8 types=small→0x7F, 0x09
-  write8(m, pc++, 0xC8);
+  // VAR form is 0xE0|opcode (0xC0|opcode is variable-form 2OP).
+  // push #9 → 0xE8, types small=0x7F, 0x09
+  write8(m, pc++, 0xE8);
   write8(m, pc++, 0x7F);
   write8(m, pc++, 0x09);
 
-  // pull Variable G01 — but G01 already 8 from load; use G02 (#18)
-  // pull: 0xC9 0xBF 0x12
-  write8(m, pc++, 0xC9);
+  // pull Variable G02 (#18) → 0xE9 0xBF 0x12
+  write8(m, pc++, 0xE9);
   write8(m, pc++, 0xBF);
   write8(m, pc++, 0x12);
-
-  // After sequence: G00=8, G01=8 (from load), G02=9 (from pull)
-  // Re-run store/inc path expectation in test — also leave G00=8 after last inc.
 
   write8(m, pc++, 0xBA);  // quit
   finalize(m);
