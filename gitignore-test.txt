@@ -1,0 +1,3 @@
+# Build artifacts and corpus cache
+/build/
+/cache/corpora/
