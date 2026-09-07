@@ -1,5 +1,13 @@
 add_library(quendor_core
   src/version.cpp
+  src/memory.cpp
+  src/header.cpp
+  src/loader.cpp
+  src/text.cpp
+  src/objects.cpp
+  src/stack.cpp
+  src/decode.cpp
+  src/vm.cpp
 )
 
 add_library(quendor::core ALIAS quendor_core)
@@ -12,5 +20,4 @@ target_include_directories(quendor_core
 
 target_compile_features(quendor_core PUBLIC cxx_std_17)
 
-# Placeholders for later P1+ sources (loader, decode, vm, …).
-# Do not add host/OS UI code here — hosts are adapters only.
+# Hosts are adapters only — no OS UI code here.
