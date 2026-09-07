@@ -2,7 +2,7 @@
 
 namespace quendor {
 
-/// Library version string for hosts and diagnostics (SemVer-ish; P0 stub).
+/// Library version string for hosts and diagnostics.
 [[nodiscard]] const char* version() noexcept;
 
 }  // namespace quendor
