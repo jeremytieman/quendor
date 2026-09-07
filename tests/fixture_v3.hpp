@@ -24,4 +24,10 @@ namespace quendor::test {
 /// sread into text@$0400 parse@$0440 with dict words "look" and ","; then quit.
 [[nodiscard]] std::vector<Byte> make_sread_v3();
 
+/// Pre-filled V1–4 text buffer + VAR tokenise (0xFB) into parse@$0440; then quit.
+[[nodiscard]] std::vector<Byte> make_tokenise_v3();
+
+/// Like make_tokenise_v3 but tokenise flag=1; parse slot for unknown word pre-seeded.
+[[nodiscard]] std::vector<Byte> make_tokenise_flag_v3();
+
 }  // namespace quendor::test
