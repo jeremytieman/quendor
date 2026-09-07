@@ -22,6 +22,9 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+
       - name: Smoke-run TUI stub
         run: ./build/hosts/linux-tui/quendor
 
