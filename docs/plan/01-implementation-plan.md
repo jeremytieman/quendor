@@ -40,6 +40,18 @@ Continuations: [`01b-conformance-and-tests.md`](01b-conformance-and-tests.md), [
 
 **Functionality over standards.** Code **MUST** follow the Standard when the Standard is clear **and** following it does not prevent games from working. When the Standard is vague, silent, or would break real-game behaviour, functionality **MUST** win. Record intentional deviations in the decision log (cite game/fixture + rationale). Do not treat unpublished IFTF notes as automatically normative; use them only when they help functionality and we explicitly adopt them.
 
+**Non-negotiable Quendor elevations** (`docs/spec/03` §0.1.1) — **not** waived by “functionality wins”:
+
+| Elevation | Requirement |
+| --- | --- |
+| Quetzal | **MUST** read/write Quetzal 1.4 |
+| `catch` / `Stks` | Cookie **MUST** be frame count; non-V6 saves **MUST** include Quetzal’s dummy oldest frame |
+| Font 2 | Picture font **MUST** be unavailable; `set_font` selecting it **MUST** store **0** |
+| Blorb sound | When Blorb-backed, sample vs music channel split **MUST** amend Z-Spec §9.4.2 |
+| Header revision | Honest `$32`/`$33` — claim 1.1 only for behaviours actually present |
+
+§1.4 applies to Standard **grey areas** and playability clashes with a clear Standard reading; it does **not** override the table above.
+
 ---
 
 ## 2. Architecture
@@ -79,11 +91,11 @@ Phases are cumulative.
 | Phase | Scope | Host focus |
 | --- | --- | --- |
 | **P0** | Repo/build/CI skeleton; decision-log stub; corpus fetch policy | — |
-| **P1** | Loader, decode, stack/call, objects/props, Z-text print | headless / TUI stub |
-| **P2** | Streams; V1–3 status line; `sread`/parse/`tokenise`; dictionary | Linux TUI |
-| **P3** | Quetzal save/restore; restart; verify; App. A error levels | TUI |
+| **P1** | Loader, decode, stack/call, objects/props, Z-text print (**include V1/V2 shift-lock** alphabets vs V3+ single shifts) | headless / TUI stub |
+| **P2** | Streams; V1–3 status line / `show_status`; `sread`/parse/`tokenise`; dictionary; V1–V3 text encoding (shift-lock where required) | Linux TUI |
+| **P3** | Quetzal save/restore; restart; verify; App. A error levels; **Ruby harness self-tests:** `catch` cookies round-trip as frame counts; non-V6 dummy oldest frame (Quetzal 1.4 §4 / §6.2) | TUI |
 | **⏸ V3 playable pause** | **Feature carve-out TBD after this plan is reviewed** | TUI + Android text MVP |
-| **P4** | V4–5 timed input, styles/colours, EXT save/undo, Unicode as claimed | TUI + Android |
+| **P4** | V4–5 timed input, styles/colours, EXT save/undo, Unicode as claimed; **`set_font` / fonts 1·3·4 and font 2 → store 0** (Beyond Zork; Quendor MUST) | TUI + Android |
 | **P5** | V7–V8 packed addressing (+ V5 semantics) | same |
 | **P6** | Blorb (ZCOD + optional sound); Blorb channel amendment | TUI/Android audio |
 | **P7** | V6 non-pixel core where separable; honest capability bits | TUI may refuse full V6 |
