@@ -3,7 +3,7 @@
 namespace quendor {
 
 const char* version() noexcept {
-  return "0.0.0-p0";
+  return "0.1.0-p1";
 }
 
 }  // namespace quendor
