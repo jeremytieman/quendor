@@ -112,4 +112,9 @@ void Stack::write_local_or_stack(Byte var, Word value) {
   throw std::runtime_error("write_local_or_stack: globals belong to Vm");
 }
 
+void Stack::load_state(std::vector<CallFrame> frames, std::vector<Word> eval) {
+  frames_ = std::move(frames);
+  eval_ = std::move(eval);
+}
+
 }  // namespace quendor
