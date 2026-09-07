@@ -41,7 +41,9 @@ struct ParseToken {
 [[nodiscard]] std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hdr,
                                                       Address dict_addr, const std::string& text);
 
-/// Write parse buffer per 03b §11.1.4. `text_base_pos` is 1 for V1–4 (chars start at text+1).
-void write_parse_buffer(Memory& mem, Address parse_buf, const std::vector<ParseToken>& tokens);
+/// Write parse buffer per 03b §11.1.4 / §11.1.6.
+/// If `preserve_unknown` (tokenise flag): unrecognised words do not overwrite slots.
+void write_parse_buffer(Memory& mem, Address parse_buf, const std::vector<ParseToken>& tokens,
+                        bool preserve_unknown = false);
 
 }  // namespace quendor
