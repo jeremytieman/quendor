@@ -65,7 +65,10 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 11:  // new_line
         print_zscii(13);
         return;
-      case 12:  // show_status - P2; nop for later versions; V1-3 stub
+      case 12:  // show_status — V1–3 draw; later versions nop
+        if (ver <= 3) {
+          update_status_line();
+        }
         return;
       case 13: {  // verify
         bool ok = true;
@@ -325,17 +328,15 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 3:
         objects_.put_prop(ops[0], ops[1], ops[2]);
         return;
-      case 4:  // sread - P2
-        state_ = RunState::NeedInput;
+      case 4:  // sread
+        do_sread(ops[0], (nops > 1) ? ops[1] : 0);
         return;
       case 5:
         print_zscii(ops[0]);
         return;
-      case 6: {  // print_num
-        const auto n = signed16(ops[0]);
-        host_.print_string(std::to_string(n));
+      case 6:  // print_num
+        print_number(signed16(ops[0]));
         return;
-      }
       case 7:
         store(random_op(ops[0]));
         return;
@@ -348,10 +349,16 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         write_var(var, val);
         return;
       }
-      case 10:  // split_window - P2 stub
+      case 10:  // split_window — later
       case 11:  // set_window
-      case 19:  // output_stream
-      case 20:  // input_stream
+        return;
+      case 19: {  // output_stream
+        const auto num = signed16(ops[0]);
+        const Word table = (nops > 1) ? ops[1] : 0;
+        output_stream_op(num, table);
+        return;
+      }
+      case 20:  // input_stream — later
       case 21:  // sound_effect
         return;
       case 25: {  // call_vn
