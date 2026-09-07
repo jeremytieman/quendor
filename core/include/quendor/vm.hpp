@@ -61,6 +61,7 @@ class Vm {
   struct MemStream {
     Address table = 0;
     Word count = 0;
+    Word capacity = 0;  // max chars writable (bounded by dynamic mem)
   };
   std::vector<MemStream> stream3_;  // nested <=16
 
@@ -85,6 +86,8 @@ class Vm {
   void output_stream_op(std::int16_t number, Word table);
   void do_sread(Word text_buf, Word parse_buf);
   void finish_sread(Word text_buf, Word parse_buf, const std::string& line);
+  void do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag);
+  [[nodiscard]] std::string read_text_buffer_chars(Word text_buf) const;
   void echo_player_input(const std::string& line);
 
   [[nodiscard]] bool stream2_on() const;
