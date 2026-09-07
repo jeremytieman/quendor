@@ -19,6 +19,11 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
   };
   auto signed16 = [](Word w) { return static_cast<std::int16_t>(w); };
 
+  // Spec §4.2.3: operand is the variable *number* (never the evaluated contents).
+  auto varnum = [&](int idx) -> Byte {
+    return static_cast<Byte>(insn.operands[idx] & 0xFF);
+  };
+
   if (insn.count == OpCount::ZeroOP) {
     switch (insn.opcode) {
       case 0:  // rtrue
@@ -83,13 +88,6 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
     }
   }
 
-  auto indirect_var = [&](int idx) -> Byte {
-    if (insn.types[idx] == OperandType::Variable) {
-      return static_cast<Byte>(ops[idx] & 0xFF);
-    }
-    return static_cast<Byte>(insn.operands[idx] & 0xFF);
-  };
-
   if (insn.count == OpCount::OneOP) {
     const Word a = (nops > 0) ? ops[0] : 0;
     switch (insn.opcode) {
@@ -115,7 +113,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         store(objects_.get_prop_len(a));
         return;
       case 5: {  // inc
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         if (var == 0) {
           stack_.write_eval_top(static_cast<Word>(stack_.peek_eval() + 1));
         } else {
@@ -124,10 +122,9 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         return;
       }
       case 6: {  // dec
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         if (var == 0) {
-          const Word val = stack_.peek_eval();
-          stack_.write_eval_top(static_cast<Word>(val - 1));
+          stack_.write_eval_top(static_cast<Word>(stack_.peek_eval() - 1));
         } else {
           write_var(var, static_cast<Word>(read_var(var) - 1));
         }
@@ -150,7 +147,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 11:  // ret
         do_return(a);
         return;
-      case 12: {  // jump - offset is signed, same formula as branch but always taken
+      case 12: {  // jump
         const auto off = static_cast<std::int16_t>(a);
         pc_ = static_cast<Address>(static_cast<std::int32_t>(insn.next_pc) + off - 2);
         return;
@@ -159,7 +156,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         print_zstring(header_.unpack_string(a));
         return;
       case 14: {  // load
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         if (var == 0) {
           store(stack_.peek_eval());
         } else {
@@ -202,7 +199,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         branch(signed16(a) > signed16(b));
         return;
       case 4: {  // dec_chk
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         Word val;
         if (var == 0) {
           val = static_cast<Word>(stack_.peek_eval() - 1);
@@ -215,7 +212,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         return;
       }
       case 5: {  // inc_chk
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         Word val;
         if (var == 0) {
           val = static_cast<Word>(stack_.peek_eval() + 1);
@@ -249,7 +246,7 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         objects_.clear_attr(a, static_cast<int>(b));
         return;
       case 13: {  // store (indirect)
-        const Byte var = indirect_var(0);
+        const Byte var = varnum(0);
         if (var == 0) {
           stack_.write_eval_top(b);
         } else {
@@ -345,12 +342,9 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 8:
         stack_.push_eval(ops[0]);
         return;
-      case 9: {  // pull
-        const Byte var = static_cast<Byte>(ops[0] & 0xFF);
+      case 9: {  // pull — varnum operand; single store (Spec §4.2.3)
+        const Byte var = varnum(0);
         const Word val = stack_.pop_eval();
-        if (var == 0) {
-          stack_.write_eval_top(val);  // unusual; Spec: pull to var
-        }
         write_var(var, val);
         return;
       }
