@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [master, "impl/**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-core-linux:
+    name: build-core-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DQUENDOR_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Smoke-run TUI stub
+        run: ./build/hosts/linux-tui/quendor
+
+      - name: Guard no Infocom commercial patterns in tree
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -Eic '(zork|deadline|suspect|witness|ballyhoo|trinity|bureaucracy|amfv|sherlock|hitchhiker|leather|moonmist|plundered|seastalker|spellbreaker|starcross|stationfall|suspended)\.(z[1-8]|dat)$' >/tmp/infocom_hits.txt; then
+            echo "Refusing commercial Infocom-looking paths:"
+            cat /tmp/infocom_hits.txt
+            exit 1
+          fi
+          echo "OK: no Infocom-looking story paths tracked."
+
+  ruby-harness:
+    name: ruby-harness (stub)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Syntax-check corpus fetcher
+        run: ruby -c tools/fetch_corpora.rb
