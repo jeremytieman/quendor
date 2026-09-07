@@ -247,7 +247,7 @@ void test_sread_tokenise() {
 
   expect(vm.memory().read8(kParseBuf + 2 + 4 + 2) == 1, "comma length 1");
   const auto w2dict = vm.memory().read16(kParseBuf + 2 + 8);
-  expect(w2dict == 0, "go not in dict → 0");
+  expect(w2dict == 0, "go not in dict -> 0");
 
   expect(host.transcript.find("look, go") != std::string::npos ||
              host.transcript.find("look, go\n") != std::string::npos ||
@@ -256,6 +256,50 @@ void test_sread_tokenise() {
   if (host.transcript != "look, go\n") {
     std::fprintf(stderr, "  transcript=[%s] nwords=%u\n", host.transcript.c_str(), nwords);
   }
+}
+
+void test_tokenise_opcode() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_tokenise_v3(), &err), "tokenise fixture load");
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "tokenise quit");
+  if (st != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
+  }
+
+  constexpr quendor::Address kParseBuf = 0x0440;
+  const auto nwords = vm.memory().read8(kParseBuf + 1);
+  expect(nwords == 3, "tokenise parsed 3 words");
+
+  const auto w0 = vm.memory().read16(kParseBuf + 2);
+  expect(w0 != 0, "tokenise look dict addr");
+  expect(vm.memory().read8(kParseBuf + 4) == 4, "tokenise look length");
+  expect(vm.memory().read8(kParseBuf + 5) == 0, "tokenise look pos");
+
+  expect(vm.memory().read8(kParseBuf + 2 + 4 + 2) == 1, "tokenise comma length");
+  const auto w2dict = vm.memory().read16(kParseBuf + 2 + 8);
+  expect(w2dict == 0, "tokenise go not in dict -> 0");
+}
+
+void test_tokenise_flag_preserves_unknown() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_tokenise_flag_v3(), &err), "tokenise flag load");
+  const auto st = vm.run(1000);
+  expect(st == quendor::RunState::StoppedQuit, "tokenise flag quit");
+  if (st != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
+  }
+
+  constexpr quendor::Address kParseBuf = 0x0440;
+  expect(vm.memory().read8(kParseBuf + 1) == 3, "flag path word count 3");
+  expect(vm.memory().read16(kParseBuf + 2) != 0, "flag path look found");
+  expect(vm.memory().read16(kParseBuf + 2 + 8) == 0xBEEF, "flag preserves unknown dict");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 2) == 0xAA, "flag preserves unknown len");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 3) == 0xBB, "flag preserves unknown pos");
 }
 
 }  // namespace
@@ -273,6 +317,8 @@ int main() {
   test_stream3_memory();
   test_show_status();
   test_sread_tokenise();
+  test_tokenise_opcode();
+  test_tokenise_flag_preserves_unknown();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
