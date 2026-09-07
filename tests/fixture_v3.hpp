@@ -15,13 +15,13 @@ namespace quendor::test {
 [[nodiscard]] std::vector<Byte> make_varnum_v3();
 
 /// Stream 3 memory capture: select stream 3, print "Hi", deselect, quit.
-/// Table at $0480; word 0 must become character count.
+/// Table at $0460; word 0 must become character count.
 [[nodiscard]] std::vector<Byte> make_stream3_v3();
 
 /// show_status then quit — G00=1 (obj "box"), G01=80, G02=733 score game.
 [[nodiscard]] std::vector<Byte> make_status_v3();
 
-/// sread into text@$0460 parse@$0470 with dict words "look" and ","; then quit.
+/// sread into text@$0400 parse@$0440 with dict words "look" and ","; then quit.
 [[nodiscard]] std::vector<Byte> make_sread_v3();
 
 }  // namespace quendor::test
