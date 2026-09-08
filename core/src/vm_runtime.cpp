@@ -1,8 +1,11 @@
 #include "quendor/vm.hpp"
 #include "quendor/dictionary.hpp"
+#include "quendor/quetzal.hpp"
 #include "quendor/text.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <cstdio>
 #include <stdexcept>
 
@@ -38,8 +41,10 @@ std::string to_lower_zscii(std::string s) {
 }  // namespace
 
 bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
+  story_image_ = story_bytes;
   const LoadResult r = load_story_bytes(mem_, std::move(story_bytes));
   if (!r.ok) {
+    story_image_.clear();
     if (error_out) {
       *error_out = r.error;
     }
@@ -62,9 +67,30 @@ bool Vm::load_file(const std::string& path, std::string* error_out) {
     return false;
   }
   header_ = r.header;
+  story_image_.assign(mem_.data(), mem_.data() + mem_.size());
   objects_.reset(&mem_, &header_);
   reset();
   return true;
+}
+
+void Vm::apply_rst_header_fields() {
+  // V3 pause: claim Standard revision 0.0 until later profiles raise it.
+  if (mem_.size() >= 0x34) {
+    mem_.write8(0x32, 0);
+    mem_.write8(0x33, 0);
+  }
+}
+
+void Vm::reload_dynamic_from_story() {
+  const Address dyn = header_.static_memory;
+  if (story_image_.empty() || dyn == 0) {
+    return;
+  }
+  const Address n = std::min<Address>(dyn, static_cast<Address>(story_image_.size()));
+  const Address lim = std::min<Address>(n, static_cast<Address>(mem_.size()));
+  for (Address a = 0; a < lim; ++a) {
+    mem_.write8(a, story_image_[a]);
+  }
 }
 
 void Vm::reset() {
@@ -78,19 +104,34 @@ void Vm::reset() {
   pending_sread_ = false;
   pending_text_ = 0;
   pending_parse_ = 0;
-  if (mem_.size() >= 0x34) {
-    mem_.write8(0x32, 0);
-    mem_.write8(0x33, 0);
-  }
-  // Stream 2 tracks Flags2 bit 0
-  if (mem_.size() >= 0x12) {
-    // leave Flags2 as loaded from story
-  }
+  apply_rst_header_fields();
   if (header_.version == ZVersion::V6) {
     pc_ = 0;
     do_call(static_cast<Word>(header_.initial_pc), nullptr, 0, true, 0);
   } else {
     pc_ = header_.initial_pc;
+  }
+}
+
+void Vm::restart() {
+  Word preserve = 0;
+  if (mem_.size() >= 0x12) {
+    preserve = static_cast<Word>(mem_.read16(0x10) & 0x0003);
+  }
+  reload_dynamic_from_story();
+  if (mem_.size() >= 0x12) {
+    Word f = mem_.read16(0x10);
+    f = static_cast<Word>((f & ~static_cast<Word>(0x0003)) | preserve);
+    mem_.write16(0x10, f);
+  }
+  header_ = parse_header(mem_);
+  objects_.reset(&mem_, &header_);
+  reset();
+  // Preserve Flags2 bits again after reset left story values.
+  if (mem_.size() >= 0x12) {
+    Word f = mem_.read16(0x10);
+    f = static_cast<Word>((f & ~static_cast<Word>(0x0003)) | preserve);
+    mem_.write16(0x10, f);
   }
 }
 
@@ -337,7 +378,7 @@ void Vm::update_status_line() {
   if (ver < 1 || ver > 3) {
     return;
   }
-  // Flags1 bit 4 = status unavailable (interpreter capability; 03b §10.2.1) — skip draw.
+  // Flags1 bit 4 = status unavailable (interpreter capability; 03b Sec.10.2.1) - skip draw.
   if (mem_.size() >= 2 && (mem_.read8(0x01) & 0x10) != 0) {
     return;
   }
@@ -465,7 +506,7 @@ void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line
     }
     mem_.write8(text_buf + 1 + n, 0);  // zero terminator
   } else {
-    // V5+ aread layout — P2 primarily targets V1–4; still honour count.
+    // V5+ aread layout - P2 primarily targets V1-4; still honour count.
     const Byte maxlen = mem_.read8(text_buf);
     Byte n = 0;
     for (char ch : line) {
@@ -508,6 +549,136 @@ void Vm::step() {
   }
   pc_ = insn.next_pc;
   execute(insn, ops, insn.operand_count);
+}
+
+
+void Vm::apply_branch_bytes(Address branch_pc, bool condition) {
+  Instruction insn;
+  insn.has_branch = true;
+  Address pc = branch_pc;
+  const Byte b1 = mem_.read8(pc++);
+  insn.branch_on_true = (b1 & 0x80) != 0;
+  if (b1 & 0x40) {
+    insn.branch_offset = b1 & 0x3F;
+  } else {
+    const Byte b2 = mem_.read8(pc++);
+    int off = ((b1 & 0x3F) << 8) | b2;
+    if (off & 0x2000) {
+      off |= ~0x3FFF;
+    }
+    insn.branch_offset = off;
+  }
+  insn.next_pc = pc;
+  do_branch(insn, condition);
+}
+
+void Vm::do_save(const Instruction& insn) {
+  const int ver = static_cast<int>(header_.version);
+  Address resume = 0;
+  if (ver <= 3) {
+    if (!insn.has_branch) {
+      fail("save without branch");
+      return;
+    }
+    resume = insn.branch_pc;
+  } else {
+    if (!insn.has_store) {
+      fail("save without store");
+      return;
+    }
+    resume = insn.store_pc;
+  }
+
+  try {
+    QuetzalEncodeInput in;
+    in.header = &header_;
+    in.mem = &mem_;
+    in.original_dynamic = story_image_.data();
+    in.original_dynamic_len = static_cast<Address>(story_image_.size());
+    in.stack = &stack_;
+    in.resume_pc = resume;
+    in.prefer_cmem = true;
+    const std::vector<Byte> blob = encode_quetzal(in);
+    const bool ok = host_.save_quetzal(blob);
+    if (ver <= 3) {
+      do_branch(insn, ok);
+    } else if (insn.has_store) {
+      do_store(insn.store_var, ok ? 1 : 0);
+    }
+  } catch (const std::exception& ex) {
+    fail(std::string("save failed: ") + ex.what());
+  }
+}
+
+void Vm::do_restore(const Instruction& insn) {
+  const int ver = static_cast<int>(header_.version);
+  std::vector<Byte> blob;
+  if (!host_.restore_quetzal(blob)) {
+    if (ver <= 3) {
+      do_branch(insn, false);
+    } else if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+
+  const QuetzalDecodeResult dec = decode_quetzal(blob);
+  if (!dec.ok) {
+    if (ver <= 3) {
+      do_branch(insn, false);
+    } else if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+
+  // Association check
+  if (dec.save.release != header_.release || dec.save.checksum != header_.checksum ||
+      std::memcmp(dec.save.serial, header_.serial, 6) != 0) {
+    if (ver <= 3) {
+      do_branch(insn, false);
+    } else if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+
+  Word preserve = 0;
+  if (mem_.size() >= 0x12) {
+    preserve = static_cast<Word>(mem_.read16(0x10) & 0x0003);
+  }
+
+  std::string err;
+  if (!apply_quetzal_memory(mem_, dec.save, story_image_.data(), header_.static_memory, &err)) {
+    fail(err.empty() ? "restore memory apply failed" : err);
+    return;
+  }
+  if (!apply_quetzal_stacks(stack_, dec.save.stks_chunk, header_.version, &err)) {
+    fail(err.empty() ? "restore stacks apply failed" : err);
+    return;
+  }
+
+  if (mem_.size() >= 0x12) {
+    Word f = mem_.read16(0x10);
+    f = static_cast<Word>((f & ~static_cast<Word>(0x0003)) | preserve);
+    mem_.write16(0x10, f);
+  }
+  apply_rst_header_fields();
+  header_ = parse_header(mem_);
+  objects_.reset(&mem_, &header_);
+  pending_sread_ = false;
+  stream3_.clear();
+  state_ = RunState::Running;
+
+  // Resume as successful save: branch/store at IFhd PC.
+  if (ver <= 3) {
+    apply_branch_bytes(dec.save.resume_pc, true);
+  } else {
+    // V4+: store 2 (restored) into the store variable at resume_pc.
+    const Byte store_var = mem_.read8(dec.save.resume_pc);
+    pc_ = dec.save.resume_pc + 1;
+    do_store(store_var, 2);
+  }
 }
 
 }  // namespace quendor
