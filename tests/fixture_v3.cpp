@@ -18,17 +18,18 @@ void write8(std::vector<Byte>& m, Address addr, Byte v) { m[addr] = v; }
 constexpr Address kGlobals = 0x0040;
 constexpr Address kAbbrevs = 0x0220;
 constexpr Address kObjTable = 0x02E0;
-constexpr Address kTextBuf = 0x0400;
-constexpr Address kParseBuf = 0x0440;
-constexpr Address kStream3 = 0x0460;
+constexpr Address kTextBuf = 0x0400;   // dynamic
+constexpr Address kParseBuf = 0x0440;  // dynamic
+constexpr Address kStream3 = 0x0460;   // dynamic
 constexpr Address kStatic = 0x0480;
 constexpr Address kHigh = 0x0480;
-constexpr Address kDict = 0x0480;
+constexpr Address kDict = 0x0480;      // static
 constexpr Address kCode = 0x04C0;
 constexpr Address kSize = 0x0600;
 
 std::vector<Byte> make_v3_shell() {
   std::vector<Byte> m(kSize, 0);
+
   write8(m, 0x00, 3);
   write16(m, 0x02, 1);
   write16(m, 0x04, static_cast<Word>(kHigh));
@@ -41,9 +42,11 @@ std::vector<Byte> make_v3_shell() {
   const char* serial = "260906";
   std::memcpy(&m[0x12], serial, 6);
   write16(m, 0x18, static_cast<Word>(kAbbrevs));
+
   constexpr Address kObj1 = kObjTable + 31 * 2;
   constexpr Address kPropTable = kObj1 + 9;
   write16(m, kObj1 + 7, static_cast<Word>(kPropTable));
+
   const auto name_words = encode_ztext_v3("box");
   write8(m, kPropTable, static_cast<Byte>(name_words.size()));
   Address p = kPropTable + 1;
@@ -55,6 +58,8 @@ std::vector<Byte> make_v3_shell() {
   write16(m, p + 1, 0x1234);
   p += 3;
   write8(m, p, 0);
+
+  // Default empty dictionary (overwritten by sread fixture).
   write8(m, kDict, 0);
   write8(m, kDict + 1, 4);
   write16(m, kDict + 2, 0);
@@ -62,13 +67,17 @@ std::vector<Byte> make_v3_shell() {
 }
 
 void write_dict_look_comma(std::vector<Byte>& m) {
+  // separators: ","
   write8(m, kDict, 1);
   write8(m, kDict + 1, static_cast<Byte>(','));
-  write8(m, kDict + 2, 4);
-  write16(m, kDict + 3, 2);
+  write8(m, kDict + 2, 4);  // entry length
+  write16(m, kDict + 3, 2);  // 2 entries
+
   int nw = 0;
   const auto enc_comma = encode_dictionary_word(",", ZVersion::V3, &nw);
   const auto enc_look = encode_dictionary_word("look", ZVersion::V3, &nw);
+
+  // Sorted by encoded key: comma then look
   Address e0 = kDict + 5;
   write16(m, e0, enc_comma[0]);
   write16(m, e0 + 2, enc_comma[1]);
@@ -108,6 +117,7 @@ std::vector<Byte> make_varnum_v3() {
   auto m = make_v3_shell();
   write16(m, kGlobals, 0);
   write16(m, kGlobals + 2, 0);
+
   Address pc = kCode;
   write8(m, pc++, 0x0D);
   write8(m, pc++, 0x10);
@@ -136,21 +146,28 @@ std::vector<Byte> make_varnum_v3() {
 std::vector<Byte> make_stream3_v3() {
   auto m = make_v3_shell();
   Address pc = kCode;
+
+  // output_stream Small(3), Large(kStream3) — VAR:19
   write8(m, pc++, 0xF3);
-  write8(m, pc++, 0x4F);
+  write8(m, pc++, 0x4F);  // small, large, omit, omit
   write8(m, pc++, 3);
   write16(m, pc, static_cast<Word>(kStream3));
   pc += 2;
+
+  // print "Hi"
   write8(m, pc++, 0xB2);
   const auto hi = encode_ztext_v3("Hi");
   for (Word w : hi) {
     write16(m, pc, w);
     pc += 2;
   }
+
+  // output_stream Large(-3) — must be 16-bit signed (small 0xFD is +253)
   write8(m, pc++, 0xF3);
-  write8(m, pc++, 0x3F);
+  write8(m, pc++, 0x3F);  // large, omit...
   write16(m, pc, 0xFFFD);
   pc += 2;
+
   write8(m, pc++, 0xBA);
   finalize(m);
   return m;
@@ -158,13 +175,15 @@ std::vector<Byte> make_stream3_v3() {
 
 std::vector<Byte> make_status_v3() {
   auto m = make_v3_shell();
+  // G00 = object 1, G01 = 80, G02 = 733; Flags1 bit1 clear = score
   write8(m, 0x01, 0);
   write16(m, kGlobals, 1);
   write16(m, kGlobals + 2, 80);
   write16(m, kGlobals + 4, 733);
+
   Address pc = kCode;
-  write8(m, pc++, 0xBC);
-  write8(m, pc++, 0xBA);
+  write8(m, pc++, 0xBC);  // show_status
+  write8(m, pc++, 0xBA);  // quit
   finalize(m);
   return m;
 }
@@ -172,11 +191,15 @@ std::vector<Byte> make_status_v3() {
 std::vector<Byte> make_sread_v3() {
   auto m = make_v3_shell();
   write_dict_look_comma(m);
+
+  // text buffer max 60; parse max 4 words
   write8(m, kTextBuf, 60);
   write8(m, kParseBuf, 4);
+
   Address pc = kCode;
+  // sread Large(text), Large(parse) — VAR:4 = 0xE4
   write8(m, pc++, 0xE4);
-  write8(m, pc++, 0x0F);
+  write8(m, pc++, 0x0F);  // large, large
   write16(m, pc, static_cast<Word>(kTextBuf));
   pc += 2;
   write16(m, pc, static_cast<Word>(kParseBuf));
@@ -186,10 +209,12 @@ std::vector<Byte> make_sread_v3() {
   return m;
 }
 
+
 std::vector<Byte> make_tokenise_v3() {
   auto m = make_v3_shell();
   write_dict_look_comma(m);
   write8(m, kTextBuf, 60);
+  // V1–4 text: "look, go" + NUL
   const char* text = "look, go";
   for (int i = 0; text[i]; ++i) {
     write8(m, kTextBuf + 1 + i, static_cast<Byte>(text[i]));
@@ -197,6 +222,7 @@ std::vector<Byte> make_tokenise_v3() {
   write8(m, kTextBuf + 1 + 8, 0);
   write8(m, kParseBuf, 4);
   Address pc = kCode;
+  // VAR tokenise (0xFB) with 2 large operands
   write8(m, pc++, 0xFB);
   write8(m, pc++, 0x0F);
   write16(m, pc, static_cast<Word>(kTextBuf));
@@ -218,19 +244,70 @@ std::vector<Byte> make_tokenise_flag_v3() {
   }
   write8(m, kTextBuf + 1 + 8, 0);
   write8(m, kParseBuf, 4);
+  // Pre-seed word records: slot 2 (third word "go") dict addr = 0xBEEF
   write16(m, kParseBuf + 2 + 8, 0xBEEF);
   write8(m, kParseBuf + 2 + 8 + 2, 0xAA);
   write8(m, kParseBuf + 2 + 8 + 3, 0xBB);
   Address pc = kCode;
+  // tokenise text, parse, dictionary=0, flag=1
   write8(m, pc++, 0xFB);
-  write8(m, pc++, 0x05);
+  write8(m, pc++, 0x05);  // Large, Large, Small, Small
   write16(m, pc, static_cast<Word>(kTextBuf));
   pc += 2;
   write16(m, pc, static_cast<Word>(kParseBuf));
   pc += 2;
-  write8(m, pc++, 0);
-  write8(m, pc++, 1);
+  write8(m, pc++, 0);  // dictionary → main
+  write8(m, pc++, 1);  // flag set
   write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+
+std::vector<Byte> make_save_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  // save; branch on true offset 3 → skip quit
+  write8(m, pc++, 0xB5);
+  write8(m, pc++, 0xC3);  // on-true, 1-byte, offset 3
+  write8(m, pc++, 0xBA);  // quit on failure
+  // print "S"
+  write8(m, pc++, 0xB2);
+  const auto words = encode_ztext_v3("S");
+  for (Word w : words) {
+    write16(m, pc, w);
+    pc += 2;
+  }
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_save_in_call_v3() {
+  auto m = make_v3_shell();
+  // Routine at packed addr: byte addr = kCode + 0x20 → packed = (kCode+0x20)/2
+  constexpr Address kRoutine = kCode + 0x20;
+  const Word packed = static_cast<Word>(kRoutine / 2);
+
+  Address pc = kCode;
+  // call routine (VAR:224 / 0xE0) with store to G00
+  write8(m, pc++, 0xE0);
+  write8(m, pc++, 0x3F);  // Large, omit...
+  write16(m, pc, packed);
+  pc += 2;
+  write8(m, pc++, 16);  // store G00
+  write8(m, pc++, 0xBA);  // quit after return
+
+  // Routine: 1 local (init 0), save, rtrue
+  Address r = kRoutine;
+  write8(m, r++, 1);       // 1 local
+  write16(m, r, 0);        // local init
+  r += 2;
+  write8(m, r++, 0xB5);    // save
+  write8(m, r++, 0xC3);    // branch success skip quit
+  write8(m, r++, 0xBA);    // quit on save fail
+  write8(m, r++, 0xB0);    // rtrue
+
   finalize(m);
   return m;
 }
