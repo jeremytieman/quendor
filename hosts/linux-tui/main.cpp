@@ -1,6 +1,8 @@
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "quendor/host_port.hpp"
 #include "quendor/text.hpp"
@@ -11,6 +13,10 @@ namespace {
 
 class StdioHost final : public quendor::HostPort {
  public:
+  std::string save_path = "quendor.sav";
+  std::string restore_path = "quendor.sav";
+  bool prompt_paths = true;
+
   void print_char(std::uint16_t zscii) override {
     if (zscii == 13) {
       std::fputc('\n', stdout);
@@ -41,8 +47,66 @@ class StdioHost final : public quendor::HostPort {
     }
   }
 
-  void record_input_char(std::uint16_t zscii) override {
-    (void)zscii;
+  void record_input_char(std::uint16_t zscii) override { (void)zscii; }
+
+  bool save_quetzal(const std::vector<std::uint8_t>& data) override {
+    std::string path = save_path;
+    if (prompt_paths) {
+      std::fprintf(stderr, "\n[save] path [%s]: ", save_path.c_str());
+      std::fflush(stderr);
+      std::string line;
+      if (std::getline(std::cin, line) && !line.empty()) {
+        path = line;
+        save_path = line;
+        restore_path = line;
+      }
+    }
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+      std::fprintf(stderr, "quendor: cannot write save '%s'\n", path.c_str());
+      return false;
+    }
+    out.write(reinterpret_cast<const char*>(data.data()),
+              static_cast<std::streamsize>(data.size()));
+    if (!out) {
+      std::fprintf(stderr, "quendor: write failed for '%s'\n", path.c_str());
+      return false;
+    }
+    std::fprintf(stderr, "[save] wrote %zu bytes to '%s'\n", data.size(), path.c_str());
+    return true;
+  }
+
+  bool restore_quetzal(std::vector<std::uint8_t>& out_bytes) override {
+    std::string path = restore_path;
+    if (prompt_paths) {
+      std::fprintf(stderr, "\n[restore] path [%s]: ", restore_path.c_str());
+      std::fflush(stderr);
+      std::string line;
+      if (std::getline(std::cin, line) && !line.empty()) {
+        path = line;
+        restore_path = line;
+        save_path = line;
+      }
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+      std::fprintf(stderr, "quendor: cannot read save '%s'\n", path.c_str());
+      return false;
+    }
+    in.seekg(0, std::ios::end);
+    const auto sz = in.tellg();
+    if (sz < 0) {
+      return false;
+    }
+    in.seekg(0, std::ios::beg);
+    out_bytes.resize(static_cast<std::size_t>(sz));
+    in.read(reinterpret_cast<char*>(out_bytes.data()), sz);
+    if (!in) {
+      std::fprintf(stderr, "quendor: read failed for '%s'\n", path.c_str());
+      return false;
+    }
+    std::fprintf(stderr, "[restore] read %zu bytes from '%s'\n", out_bytes.size(), path.c_str());
+    return true;
   }
 
   void fatal(const std::string& message) override {
@@ -52,9 +116,11 @@ class StdioHost final : public quendor::HostPort {
 
 void usage(const char* argv0) {
   std::fprintf(stderr,
-               "Usage: %s [--run] <story.z3|story.z5>\n"
+               "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] <story>\n"
                "  (default) load and print header smoke info\n"
-               "  --run     execute until quit / need-input / error\n",
+               "  --run              execute until quit / need-input / error\n"
+               "  --save-file PATH   default Quetzal path (also restore)\n"
+               "  --no-save-prompt   use path without prompting\n",
                argv0);
 }
 
@@ -63,6 +129,7 @@ void usage(const char* argv0) {
 int main(int argc, char** argv) {
   bool run = false;
   const char* path = nullptr;
+  StdioHost host;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--run") {
@@ -70,6 +137,11 @@ int main(int argc, char** argv) {
     } else if (a == "--help" || a == "-h") {
       usage(argv[0]);
       return 0;
+    } else if (a == "--no-save-prompt") {
+      host.prompt_paths = false;
+    } else if (a == "--save-file" && i + 1 < argc) {
+      host.save_path = argv[++i];
+      host.restore_path = host.save_path;
     } else if (a[0] == '-') {
       std::fprintf(stderr, "unknown option: %s\n", a.c_str());
       usage(argv[0]);
@@ -80,13 +152,12 @@ int main(int argc, char** argv) {
   }
 
   if (!path) {
-    std::printf("quendor %s — thin Linux host (P2 I/O + parse)\n", quendor::version());
+    std::printf("quendor %s — thin Linux host (P3 Quetzal)\n", quendor::version());
     std::printf("Pass a story path to load. See docs/plan/ and docs/decisions/0001.\n");
     usage(argv[0]);
     return 0;
   }
 
-  StdioHost host;
   quendor::Vm vm(host);
   std::string err;
   if (!vm.load_file(path, &err)) {
