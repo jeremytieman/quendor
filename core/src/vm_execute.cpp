@@ -42,12 +42,14 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         return;
       case 4:  // nop
         return;
-      case 5:  // save - P3
-      case 6:  // restore - P3
-        fail("save/restore not implemented (P3)");
+      case 5:  // save
+        do_save(insn);
+        return;
+      case 6:  // restore
+        do_restore(insn);
         return;
       case 7:  // restart
-        reset();
+        restart();
         return;
       case 8:  // ret_popped
         do_return(stack_.pop_eval());
