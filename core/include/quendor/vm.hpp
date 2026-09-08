@@ -22,6 +22,10 @@ class Vm {
   bool load(std::vector<Byte> story_bytes, std::string* error_out = nullptr);
   bool load_file(const std::string& path, std::string* error_out = nullptr);
 
+  /// Soft restart: reload initial dynamic, empty stacks, preserve Flags2 bits 0–1.
+  void restart();
+
+  /// Initial boot after load (same as restart without preserving Flags2).
   void reset();
 
   RunState run(std::uint64_t max_instructions = 0);
@@ -37,6 +41,7 @@ class Vm {
   [[nodiscard]] Stack& stack() noexcept { return stack_; }
   [[nodiscard]] ObjectTable& objects() noexcept { return objects_; }
   [[nodiscard]] const std::string& last_error() const noexcept { return last_error_; }
+  [[nodiscard]] const std::vector<Byte>& original_image() const noexcept { return story_image_; }
 
   [[nodiscard]] Word read_var(Byte var);
   void write_var(Byte var, Word value);
@@ -47,6 +52,7 @@ class Vm {
  private:
   HostPort& host_;
   Memory mem_;
+  std::vector<Byte> story_image_;  // pristine story for restart / CMem
   StoryHeader header_;
   Stack stack_;
   ObjectTable objects_;
@@ -61,11 +67,10 @@ class Vm {
   struct MemStream {
     Address table = 0;
     Word count = 0;
-    Word capacity = 0;  // max chars writable (bounded by dynamic mem)
+    Word capacity = 0;
   };
-  std::vector<MemStream> stream3_;  // nested <=16
+  std::vector<MemStream> stream3_;
 
-  // Pending sread
   bool pending_sread_ = false;
   Word pending_text_ = 0;
   Word pending_parse_ = 0;
@@ -94,6 +99,12 @@ class Vm {
   void set_stream2(bool on);
 
   Word random_op(Word range);
+
+  void apply_rst_header_fields();
+  void reload_dynamic_from_story();
+  void do_save(const Instruction& insn);
+  void do_restore(const Instruction& insn);
+  void apply_branch_bytes(Address branch_pc, bool condition);
 };
 
 }  // namespace quendor
