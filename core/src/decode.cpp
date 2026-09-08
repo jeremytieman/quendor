@@ -214,11 +214,13 @@ Instruction decode_instruction(const Memory& mem, const StoryHeader& hdr, Addres
 
   if (opcode_stores(insn.count, insn.opcode, ver)) {
     insn.has_store = true;
+    insn.store_pc = pc;
     insn.store_var = mem.read8(pc++);
   }
 
   if (opcode_branches(insn.count, insn.opcode, ver)) {
     insn.has_branch = true;
+    insn.branch_pc = pc;
     const Byte b1 = mem.read8(pc++);
     insn.branch_on_true = (b1 & 0x80) != 0;
     if (b1 & 0x40) {
