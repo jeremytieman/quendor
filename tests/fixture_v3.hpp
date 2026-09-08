@@ -30,4 +30,11 @@ namespace quendor::test {
 /// Like make_tokenise_v3 but tokenise flag=1; parse slot for unknown word pre-seeded.
 [[nodiscard]] std::vector<Byte> make_tokenise_flag_v3();
 
+/// V3: save (branch success over quit), print "S", quit. Exercises Quetzal write.
+[[nodiscard]] std::vector<Byte> make_save_v3();
+
+/// V3: call routine that pushes local + save; then restore path via host slot.
+/// Main: call routine; on return quit. Routine: save; rtrue.
+[[nodiscard]] std::vector<Byte> make_save_in_call_v3();
+
 }  // namespace quendor::test
