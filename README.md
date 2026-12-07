@@ -47,4 +47,4 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+MIT. See [`LICENSE`](LICENSE), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`CODE_OF_MERIT.md`](CODE_OF_MERIT.md).
