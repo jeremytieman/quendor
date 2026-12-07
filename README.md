@@ -46,9 +46,18 @@ The text MVP is a debug-signed APK. It is not published on Google Play. Install 
    - On the phone: copy the APK across and open it. Allow that app to install unknown apps if Android asks.
 5. Open Quendor and tap **Open**. Pick your own story file. The app does not include any games. In-game save and restore ask for a name and keep Quetzal files in the app's private storage.
 
+Uninstalling Quendor deletes every saved game and the in-progress session. A debug-key change forces that uninstall, so a new CI build can wipe a game that was in progress.
+
 ### Signing
 
-The APK is signed with the standard Android debug keystore (`~/.android/debug.keystore`). Nothing secret is committed. The Android Gradle Plugin creates that keystore on the machine that builds, including a GitHub-hosted runner that does not already have one. A different debug key cannot update an installed copy. Uninstall Quendor, then install the new APK. A debug keystore generated deterministically in CI is not used.
+Without release secrets, the APK is signed with the standard Android debug keystore (`~/.android/debug.keystore`). Nothing secret is committed, and CI does not generate a keystore of its own. The Android Gradle Plugin creates the debug keystore on the machine that builds, including a GitHub-hosted runner that does not already have one. A different debug key cannot update an installed copy. Uninstall Quendor, then install the new APK. That uninstall deletes the private saves and the session. A debug keystore generated deterministically in CI is not used.
+
+If all four of these environment variables are set, the debug and release APKs are signed with that keystore instead. The build log says which one it used. No keystore is created or committed here; the owner has not put these secrets on the repository yet.
+
+- `ANDROID_KEYSTORE_B64` — base64 of the keystore file
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
 
 ### Limits of this build
 

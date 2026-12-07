@@ -96,7 +96,7 @@ jobs:
 
       - name: Assemble debug APK and run unit tests
         working-directory: hosts/android
-        run: chmod +x ./gradlew && ./gradlew --no-daemon assembleDebug testDebugUnitTest
+        run: chmod +x ./gradlew && ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
