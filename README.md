@@ -57,7 +57,7 @@ An earlier CI build was signed with a debug key that changed between runners. An
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-When all four are set, the log says `Quendor signing: release keystore` and the next step prints the APK certificate SHA-256 from `apksigner`. A push or `workflow_dispatch` in this repository fails if any secret is missing. A pull request opened from this repository has the secrets too, so it signs with the same key. A pull request from a fork cannot read them and falls back to the debug keystore; the log says so. A local build does the same unless the four variables are set in the environment. No keystore is committed.
+When all four are set, the log says `Quendor signing: release keystore` and `apksigner` must show signer certificate SHA-256 `D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C`. The keystore is PKCS#12. A push or `workflow_dispatch` in this repository fails if any secret is missing. A pull request opened from this repository has the secrets too, so it signs with the same key. A pull request from a fork cannot read them and falls back to the debug keystore; the log says so. A local build does the same unless the four variables are set in the environment. No keystore is committed.
 
 ### Limits of this build
 

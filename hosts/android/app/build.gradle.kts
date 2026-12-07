@@ -67,6 +67,7 @@ android {
                     throw GradleException("ANDROID_KEYSTORE_B64 is not valid base64", error)
                 }
                 storeFile = releaseStore
+                storeType = "pkcs12"
                 storePassword = releaseSecrets["ANDROID_KEYSTORE_PASSWORD"]
                 keyAlias = releaseSecrets["ANDROID_KEY_ALIAS"]
                 keyPassword = releaseSecrets["ANDROID_KEY_PASSWORD"]
