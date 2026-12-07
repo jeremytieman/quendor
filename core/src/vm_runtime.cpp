@@ -86,6 +86,13 @@ void Vm::apply_rst_header_fields() {
   apply_display_caps();
 }
 
+bool Vm::fixed_pitch() const {
+  if (mem_.size() < 0x12) {
+    return false;
+  }
+  return (mem_.read16(0x10) & 0x0002) != 0;
+}
+
 void Vm::set_display_caps(DisplayCaps caps) {
   caps_ = caps;
   caps_set_ = true;

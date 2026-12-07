@@ -106,8 +106,19 @@ void test_display_caps() {
 
 }  // namespace
 
+void test_fixed_pitch_accessor() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_hello_v3(), &err), "fixed pitch load");
+  expect(!vm.fixed_pitch(), "flags 2 bit 1 starts clear");
+  vm.memory().write16(0x10, 0x0002);
+  expect(vm.fixed_pitch(), "flags 2 bit 1 selects fixed pitch");
+}
+
 int run_session_tests() {
   test_session_roundtrip();
   test_display_caps();
+  test_fixed_pitch_accessor();
   return g_fail;
 }

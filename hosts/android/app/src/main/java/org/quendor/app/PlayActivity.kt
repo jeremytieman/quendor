@@ -2,44 +2,39 @@ package org.quendor.app
 
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.quendor.app.databinding.ActivityPlayBinding
 
 class PlayActivity : AppCompatActivity() {
     private val model: PlayViewModel by viewModels()
     private lateinit var binding: ActivityPlayBinding
+    private var appliedSeq = -1L
 
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
             return@registerForActivityResult
         }
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // The temporary grant is enough to read the file once.
+        if (model.hasStory.value == true) {
+            confirmReplace(uri)
+        } else {
+            beginOpen(uri)
         }
-        val bytes = try {
-            contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        } catch (_: Exception) {
-            null
-        }
-        if (bytes == null) {
-            model.showBanner(getString(R.string.open_failed))
-            return@registerForActivityResult
-        }
-        model.openStory(bytes)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.story.setText("", TextView.BufferType.EDITABLE)
 
         binding.openStory.setOnClickListener {
             openStory.launch(arrayOf("*/*"))
@@ -60,9 +55,10 @@ class PlayActivity : AppCompatActivity() {
             }
         }
 
-        model.transcript.observe(this) { text ->
-            binding.story.text = text
-            binding.storyScroll.post { scrollIfNearEnd() }
+        model.transcript.observe(this) { edit ->
+            if (edit != null) {
+                applyTranscript(edit)
+            }
         }
         model.statusLeft.observe(this) {
             binding.statusLeft.text = it
@@ -104,6 +100,43 @@ class PlayActivity : AppCompatActivity() {
     override fun onStop() {
         model.persist()
         super.onStop()
+    }
+
+    private fun confirmReplace(uri: Uri) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.replace_story_title)
+            .setMessage(R.string.replace_story_message)
+            .setPositiveButton(R.string.replace_story_confirm) { _, _ -> beginOpen(uri) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun beginOpen(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // The temporary grant is enough to read the file once.
+        }
+        model.openDocument(uri)
+    }
+
+    private fun applyTranscript(edit: TranscriptLog.Edit) {
+        val view = binding.story
+        val incremental = !edit.replaceAll && edit.seq == appliedSeq + 1 && view.editableText != null
+        if (incremental) {
+            val editable = view.editableText
+            val drop = edit.drop.coerceAtMost(editable.length)
+            if (drop > 0) {
+                editable.delete(0, drop)
+            }
+            if (edit.append.isNotEmpty()) {
+                view.append(edit.append)
+            }
+        } else {
+            view.setText(edit.text, TextView.BufferType.EDITABLE)
+        }
+        appliedSeq = edit.seq
+        binding.storyScroll.post { scrollIfNearEnd() }
     }
 
     private fun sendCommand() {

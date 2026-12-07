@@ -61,6 +61,9 @@ class Vm {
   /// How many hidden `score` probes have run on this VM.
   [[nodiscard]] int score_probe_count() const noexcept { return score_probe_count_; }
 
+  /// Flags 2 bit 1: the game wants a fixed-pitch font.
+  [[nodiscard]] bool fixed_pitch() const;
+
   /// Interpreter capability bits for Versions 1–3 (Flags 1 bits 4–6).
   /// Applied on reset, restart, and restore. Unset leaves the story byte alone.
   struct DisplayCaps {

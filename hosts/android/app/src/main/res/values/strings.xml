@@ -4,6 +4,12 @@
     <string name="open_story">Open</string>
     <string name="empty_story">Open a story file to play. Quendor does not include any games.</string>
     <string name="open_failed">Could not read that file.</string>
+    <string name="story_too_large">That file is too large to be a story.</string>
+    <string name="story_version">This Android build plays story versions 1–3. That file is version %1$d.</string>
+    <string name="story_not_zmachine">That file is not a Z-machine story.</string>
+    <string name="replace_story_title">Open another story?</string>
+    <string name="replace_story_message">The game on screen will be replaced.</string>
+    <string name="replace_story_confirm">Open</string>
     <string name="prompt">&gt;\u0020</string>
     <string name="command_hint">Command</string>
     <string name="send">Send</string>

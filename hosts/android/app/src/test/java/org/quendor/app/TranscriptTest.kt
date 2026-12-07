@@ -15,6 +15,19 @@ class TranscriptTest {
     }
 
     @Test
+    fun logKeepsOnlyTheTail() {
+        val log = TranscriptLog(cap = 8)
+        val first = log.append("012345")
+        assertEquals(0, first.drop)
+        assertEquals("012345", first.append)
+        val second = log.append("6789")
+        assertEquals(2, second.drop)
+        assertEquals("6789", second.append)
+        assertEquals("23456789", second.text)
+        assertEquals(false, second.replaceAll)
+    }
+
+    @Test
     fun outputKeepsStoryNewlinesAndBracketsDiagnostics() {
         val text = Transcript.appendOutput(
             ">",

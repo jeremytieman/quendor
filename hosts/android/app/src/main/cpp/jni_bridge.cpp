@@ -284,10 +284,10 @@ Java_org_quendor_app_QuendorEngine_nativeSetDisplayCaps(JNIEnv*, jobject, jlong 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_quendor_app_QuendorEngine_nativeFixedPitch(JNIEnv*, jobject, jlong handle) {
   Engine* engine = engine_of(handle);
-  if (engine == nullptr || engine->vm.memory().size() < 0x12) {
+  if (engine == nullptr) {
     return JNI_FALSE;
   }
-  return (engine->vm.memory().read16(0x10) & 0x0002) != 0 ? JNI_TRUE : JNI_FALSE;
+  return engine->vm.fixed_pitch() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

@@ -1,6 +1,9 @@
 package org.quendor.app
 
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * App-private copy of the VM session and the screen text. The story bytes
@@ -78,14 +81,22 @@ class SessionStore(private val dir: File) {
     private fun oneLine(value: String): String = value.replace('\n', ' ').replace('\r', ' ')
 
     private fun writeAtomic(dest: File, bytes: ByteArray) {
-        val tmp = File(dest.parentFile, dest.name + ".tmp")
+        val parent = dest.parentFile ?: return
+        parent.mkdirs()
+        val tmp = File(parent, dest.name + ".tmp")
         tmp.writeBytes(bytes)
-        if (dest.exists() && !dest.delete()) {
-            dest.writeBytes(bytes)
-            tmp.delete()
-            return
-        }
-        if (!tmp.renameTo(dest)) {
+        try {
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    dest.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (_: Exception) {
             dest.writeBytes(bytes)
             tmp.delete()
         }
