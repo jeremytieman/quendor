@@ -5,7 +5,9 @@ add_executable(quendor_tests
 )
 
 target_link_libraries(quendor_tests PRIVATE quendor::core)
-target_include_directories(quendor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(quendor_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/hosts/linux-tui)
 
 if(TARGET quendor_tui)
   target_compile_definitions(quendor_tests PRIVATE "QUENDOR_TUI_PATH=\"$<TARGET_FILE:quendor_tui>\"")
