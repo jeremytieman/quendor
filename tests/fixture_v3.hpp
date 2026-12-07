@@ -63,4 +63,10 @@ namespace quendor::test {
 /// random -6; random 6 -> G01; failed restore falls through; random 6 -> G02.
 [[nodiscard]] std::vector<Byte> make_random_restore_v3();
 
+/// Signed jl/jg/inc_chk/dec_chk. Results in G00..G03; G05 and G06 are mutated.
+[[nodiscard]] std::vector<Byte> make_signed_ops_v3();
+
+/// call 0 -> G00; call routine (local init 0x42) -> G01; call with arg 7 -> G02.
+[[nodiscard]] std::vector<Byte> make_call_locals_v3();
+
 }  // namespace quendor::test

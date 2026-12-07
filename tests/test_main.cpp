@@ -1101,6 +1101,85 @@ void test_random_distribution() {
   }
 }
 
+void test_object_tree_attrs_and_signed() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_hello_v3(), &err), "object tree load");
+  auto& objs = vm.objects();
+  const quendor::Address table = vm.header().object_table;
+  const quendor::Address obj1 = table + 31 * 2;
+  // The fixture's property table sits where object 2's entry would be, so
+  // read object 1's real property before tree edits move those bytes.
+  expect(objs.get_prop(1, 17) == 0x1234, "length-2 property reads a word");
+
+  objs.insert_obj(2, 1);
+  expect(objs.child(1) == 2 && objs.parent(2) == 1 && objs.sibling(2) == 0,
+         "insert makes object the first child");
+  objs.insert_obj(3, 1);
+  expect(objs.child(1) == 3 && objs.sibling(3) == 2 && objs.parent(2) == 1 && objs.parent(3) == 1,
+         "insert pushes the previous child down as sibling");
+  objs.remove_obj(2);
+  expect(objs.child(1) == 3 && objs.sibling(3) == 0 && objs.parent(2) == 0 && objs.sibling(2) == 0,
+         "remove a middle sibling relinks the chain");
+  objs.insert_obj(2, 1);
+  expect(objs.child(1) == 2 && objs.sibling(2) == 3, "reinsert at front");
+  objs.remove_obj(2);
+  expect(objs.child(1) == 3 && objs.parent(2) == 0, "remove the first child promotes the sibling");
+
+  objs.insert_obj(3, 2);
+  expect(objs.parent(3) == 2 && objs.child(2) == 3 && objs.child(1) == 0,
+         "inserting an object that already has a parent detaches it first");
+  expect(objs.parent(1) == 0, "moving a child does not reparent the old parent");
+
+  objs.set_attr(1, 0);
+  expect(objs.attr(1, 0), "attr 0 is set");
+  expect((vm.memory().read8(obj1) & 0x80) != 0, "attr 0 is the top bit of byte 0");
+  objs.set_attr(1, 7);
+  expect((vm.memory().read8(obj1) & 0x01) != 0, "attr 7 is the low bit of byte 0");
+  objs.set_attr(1, 8);
+  expect((vm.memory().read8(obj1 + 1) & 0x80) != 0, "attr 8 is the top bit of byte 1");
+  objs.clear_attr(1, 0);
+  expect(!objs.attr(1, 0) && objs.attr(1, 7) && objs.attr(1, 8),
+         "clear_attr clears only that bit");
+
+  // Empty property table for object 2, plus one length-1 property.
+  constexpr quendor::Address kProps = 0x0200;
+  vm.memory().write8(kProps, 0);
+  vm.memory().write8(kProps + 1, 4);     // prop 4, length 1
+  vm.memory().write8(kProps + 2, 0x5A);
+  vm.memory().write8(kProps + 3, 0);
+  vm.memory().write16(table + 2 * 2, 0x0ABC);  // default for property 3
+  vm.memory().write16(obj1 + 7, static_cast<quendor::Word>(kProps));
+  expect(objs.get_prop(1, 4) == 0x5A, "get_prop length 1 returns the byte");
+  objs.put_prop(1, 4, 0x0011);
+  expect(objs.get_prop(1, 4) == 0x11, "put_prop length 1 writes the low byte");
+  expect(objs.get_prop(1, 3) == 0x0ABC, "missing property returns the default");
+
+  quendor::Vm signed_vm(host);
+  expect(signed_vm.load(quendor::test::make_signed_ops_v3(), &err), "signed ops load");
+  expect(signed_vm.run(1000) == quendor::RunState::StoppedQuit, "signed ops quit");
+  if (signed_vm.state() != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  signed err: %s\n", signed_vm.last_error().c_str());
+  }
+  expect(g(signed_vm, 0) == 1, "jl: -1 < 0");
+  expect(g(signed_vm, 1) == 0, "jg: -32768 is not > 32767");
+  expect(g(signed_vm, 2) == 0, "inc_chk: 32767+1 is not > 0");
+  expect(g(signed_vm, 5) == 0x8000, "inc_chk wrapped to 0x8000");
+  expect(g(signed_vm, 3) == 1, "dec_chk: 0-1 < 0");
+  expect(g(signed_vm, 6) == 0xFFFF, "dec_chk wrapped to -1");
+
+  quendor::Vm call_vm(host);
+  expect(call_vm.load(quendor::test::make_call_locals_v3(), &err), "call locals load");
+  expect(call_vm.run(1000) == quendor::RunState::StoppedQuit, "call locals quit");
+  if (call_vm.state() != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  call err: %s\n", call_vm.last_error().c_str());
+  }
+  expect(g(call_vm, 0) == 0, "call 0 stores false");
+  expect(g(call_vm, 1) == 0x0042, "V3 local initialises from the routine header");
+  expect(g(call_vm, 2) == 7, "a supplied argument replaces the initial local");
+}
+
 }  // namespace
 
 int run_tui_screen_tests();
@@ -1130,6 +1209,7 @@ int main() {
   test_quetzal_roundtrip_pad_and_corrupt();
   test_random_opcode();
   test_random_distribution();
+  test_object_tree_attrs_and_signed();
   g_failures += run_tui_screen_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
