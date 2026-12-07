@@ -13,16 +13,24 @@ namespace quendor {
   out.reserve(count);
   for (std::size_t i = 0; i < count; ++i) {
     std::uint32_t cp = units[i];
-    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < count) {
-      const std::uint32_t lo = units[i + 1];
-      if (lo >= 0xDC00 && lo <= 0xDFFF) {
-        cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
-        ++i;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+      if (i + 1 < count) {
+        const std::uint32_t lo = units[i + 1];
+        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+          cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+          ++i;
+        } else {
+          cp = 0xFFFD;
+        }
       } else {
         cp = 0xFFFD;
       }
     } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
       cp = 0xFFFD;
+    }
+    // A NUL inside the line would truncate JNI and the text buffer.
+    if (cp == 0) {
+      continue;
     }
     if (cp < 0x80u) {
       out.push_back(static_cast<char>(cp));

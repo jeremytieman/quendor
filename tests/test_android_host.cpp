@@ -32,6 +32,19 @@ void test_utf16_emoji_is_utf8() {
          "a supplementary character is one UTF-8 code point");
   const std::uint16_t ascii[] = {'H', 'i'};
   expect(quendor::utf16_to_utf8(ascii, 2) == "Hi", "BMP ASCII stays one byte");
+  const std::uint16_t trailing[] = {0xD800};
+  const std::string trailing_utf8 = quendor::utf16_to_utf8(trailing, 1);
+  expect(trailing_utf8.size() == 3 && static_cast<unsigned char>(trailing_utf8[0]) == 0xEF &&
+             static_cast<unsigned char>(trailing_utf8[1]) == 0xBF &&
+             static_cast<unsigned char>(trailing_utf8[2]) == 0xBD,
+         "a trailing surrogate becomes U+FFFD");
+  const std::uint16_t lone[] = {'A', 0xDFFF};
+  const std::string lone_utf8 = quendor::utf16_to_utf8(lone, 2);
+  expect(lone_utf8.size() == 4 && lone_utf8[0] == 'A' &&
+             static_cast<unsigned char>(lone_utf8[1]) == 0xEF,
+         "a lone low surrogate becomes U+FFFD");
+  const std::uint16_t nuls[] = {'A', 0, 'B'};
+  expect(quendor::utf16_to_utf8(nuls, 3) == "AB", "embedded NULs are stripped");
 }
 
 void test_host_buffer() {
