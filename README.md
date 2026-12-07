@@ -44,3 +44,7 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 ## Status
 
 **P3 (this branch):** Quetzal 1.4 IFZS save/restore (`IFhd` / `CMem|UMem` / `Stks`), V3 `save`/`restore`/`restart`/`verify`, Flags2 bits 0–1 preserved across restore/restart, HostPort file hooks, linux-tui `--save-file` / prompt, self-tests for `catch` cookies (= frame count) and non-V6 dummy oldest frame. Stacked on P2 I/O+parse.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
