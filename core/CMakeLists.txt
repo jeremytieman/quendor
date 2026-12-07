@@ -13,6 +13,7 @@ add_library(quendor_core
   src/decode.cpp
   src/vm_runtime.cpp
   src/vm_execute.cpp
+  src/session.cpp
 )
 
 add_library(quendor::core ALIAS quendor_core)

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Quendor</string>
-    <string name="ready">Quendor %1$s\nOpen a story file to play.</string>
-    <string name="engine_failed">Engine failed to load: %1$s</string>
+    <string name="open_story">Open</string>
+    <string name="empty_story">Open a story file to play. Quendor does not include any games.</string>
+    <string name="open_failed">Could not read that file.</string>
+    <string name="prompt">&gt;\u0020</string>
+    <string name="command_hint">Command</string>
+    <string name="send">Send</string>
 </resources>

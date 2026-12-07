@@ -58,6 +58,18 @@ class QuendorEngine {
 
     fun state(): Int = nativeState(handle)
 
+    fun setDisplayCaps(statusLine: Boolean, screenSplit: Boolean, variablePitch: Boolean) {
+        nativeSetDisplayCaps(handle, statusLine, screenSplit, variablePitch)
+    }
+
+    /** Flags 2 bit 1: the game wants a fixed-pitch font. */
+    fun fixedPitch(): Boolean = nativeFixedPitch(handle)
+
+    fun exportSession(): ByteArray? = nativeExportSession(handle)
+
+    /** Null when the session loaded. */
+    fun importSession(blob: ByteArray): String? = nativeImportSession(handle, blob)
+
     @Keep
     fun onSaveQuetzal(data: ByteArray): Boolean = host?.saveQuetzal(data) ?: false
 
@@ -85,6 +97,19 @@ class QuendorEngine {
     private external fun nativeLastError(handle: Long): String
 
     private external fun nativeState(handle: Long): Int
+
+    private external fun nativeSetDisplayCaps(
+        handle: Long,
+        statusLine: Boolean,
+        screenSplit: Boolean,
+        variablePitch: Boolean,
+    )
+
+    private external fun nativeFixedPitch(handle: Long): Boolean
+
+    private external fun nativeExportSession(handle: Long): ByteArray?
+
+    private external fun nativeImportSession(handle: Long, blob: ByteArray): String?
 
     companion object {
         init {

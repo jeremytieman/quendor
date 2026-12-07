@@ -1376,6 +1376,7 @@ void test_score_probe() {
 
 int run_tui_screen_tests();
 int run_android_host_tests();
+int run_session_tests();
 
 int main() {
   test_ztext_hello_words();
@@ -1408,6 +1409,7 @@ int main() {
   test_score_probe();
   g_failures += run_tui_screen_tests();
   g_failures += run_android_host_tests();
+  g_failures += run_session_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

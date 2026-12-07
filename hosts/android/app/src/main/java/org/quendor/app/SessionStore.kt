@@ -1,0 +1,98 @@
+package org.quendor.app
+
+import java.io.File
+
+/**
+ * App-private copy of the VM session and the screen text. The story bytes
+ * live inside the session image, so a process death does not need the
+ * original document URI.
+ */
+class SessionStore(private val dir: File) {
+    data class Screen(
+        val left: String,
+        val right: String,
+        val text: String,
+        val fixed: Boolean,
+    )
+
+    fun write(blob: ByteArray, left: String, right: String, text: String, fixed: Boolean) {
+        dir.mkdirs()
+        writeAtomic(File(dir, SESSION), blob)
+        val screen = buildString {
+            append("QSCR1\n")
+            append(oneLine(left)).append('\n')
+            append(oneLine(right)).append('\n')
+            append(if (fixed) '1' else '0').append('\n')
+            append(text)
+        }
+        writeAtomic(File(dir, SCREEN), screen.toByteArray(Charsets.UTF_8))
+    }
+
+    fun readSession(): ByteArray? {
+        val file = File(dir, SESSION)
+        if (!file.isFile || file.length() == 0L) {
+            return null
+        }
+        return file.readBytes()
+    }
+
+    fun readScreen(): Screen? {
+        val file = File(dir, SCREEN)
+        if (!file.isFile) {
+            return null
+        }
+        val raw = file.readText(Charsets.UTF_8)
+        if (!raw.startsWith("QSCR1\n")) {
+            return null
+        }
+        val body = raw.substring("QSCR1\n".length)
+        val leftEnd = body.indexOf('\n')
+        if (leftEnd < 0) {
+            return null
+        }
+        val rightEnd = body.indexOf('\n', leftEnd + 1)
+        if (rightEnd < 0) {
+            return null
+        }
+        val flagEnd = body.indexOf('\n', rightEnd + 1)
+        if (flagEnd < 0) {
+            return null
+        }
+        val flag = body.substring(rightEnd + 1, flagEnd)
+        if (flag != "0" && flag != "1") {
+            return null
+        }
+        return Screen(
+            left = body.substring(0, leftEnd),
+            right = body.substring(leftEnd + 1, rightEnd),
+            text = body.substring(flagEnd + 1),
+            fixed = flag == "1",
+        )
+    }
+
+    fun clear() {
+        File(dir, SESSION).delete()
+        File(dir, SCREEN).delete()
+    }
+
+    private fun oneLine(value: String): String = value.replace('\n', ' ').replace('\r', ' ')
+
+    private fun writeAtomic(dest: File, bytes: ByteArray) {
+        val tmp = File(dest.parentFile, dest.name + ".tmp")
+        tmp.writeBytes(bytes)
+        if (dest.exists() && !dest.delete()) {
+            dest.writeBytes(bytes)
+            tmp.delete()
+            return
+        }
+        if (!tmp.renameTo(dest)) {
+            dest.writeBytes(bytes)
+            tmp.delete()
+        }
+    }
+
+    companion object {
+        private const val SESSION = "session.bin"
+        private const val SCREEN = "screen.txt"
+    }
+}

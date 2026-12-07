@@ -3,6 +3,7 @@ add_executable(quendor_tests
   fixture_v3.cpp
   test_tui_screen.cpp
   test_android_host.cpp
+  test_session.cpp
   ${CMAKE_SOURCE_DIR}/hosts/android/app/src/main/cpp/android_host.cpp
 )
 

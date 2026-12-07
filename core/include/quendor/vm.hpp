@@ -61,6 +61,22 @@ class Vm {
   /// How many hidden `score` probes have run on this VM.
   [[nodiscard]] int score_probe_count() const noexcept { return score_probe_count_; }
 
+  /// Interpreter capability bits for Versions 1–3 (Flags 1 bits 4–6).
+  /// Applied on reset, restart, and restore. Unset leaves the story byte alone.
+  struct DisplayCaps {
+    bool status_line = true;
+    bool screen_split = false;
+    bool variable_pitch = false;
+  };
+  void set_display_caps(DisplayCaps caps);
+
+  /// Host session image (not a Quetzal save). Enough to resume after process
+  /// death, including the story image and RNG. Empty output means failure.
+  bool export_session(std::vector<Byte>& out, std::string* error_out = nullptr) const;
+  /// On failure the VM is unchanged when the blob cannot be parsed. A story
+  /// that loads and then fails to apply may leave the VM unusable.
+  bool import_session(const std::vector<Byte>& blob, std::string* error_out = nullptr);
+
  private:
   HostPort& host_;
   Memory mem_;
@@ -167,6 +183,9 @@ class Vm {
   [[nodiscard]] Word random_uniform(Word range);
 
   void apply_rst_header_fields();
+  void apply_display_caps();
+  bool caps_set_ = false;
+  DisplayCaps caps_{};
   void reload_dynamic_from_story();
   void do_save(const Instruction& insn);
   void do_restore(const Instruction& insn);
