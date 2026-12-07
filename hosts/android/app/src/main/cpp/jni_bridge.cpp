@@ -1,4 +1,5 @@
 #include "android_host.hpp"
+#include "utf16_utf8.hpp"
 
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
@@ -18,25 +19,42 @@ struct Engine {
   quendor::Vm vm;
   JNIEnv* env = nullptr;
   jobject self = nullptr;
+  jmethodID save_mid = nullptr;
+  jmethodID restore_mid = nullptr;
 
   Engine() : vm(host) {
     host.save_fn = [this](const std::vector<std::uint8_t>& data) { return call_save(data); };
     host.restore_fn = [this](std::vector<std::uint8_t>& out) { return call_restore(out); };
   }
 
-  bool call_save(const std::vector<std::uint8_t>& data) {
-    if (env == nullptr || self == nullptr) {
-      return false;
+  void cache_methods(JNIEnv* jni, jobject thiz) {
+    if (save_mid != nullptr && restore_mid != nullptr) {
+      return;
     }
-    jclass cls = env->GetObjectClass(self);
+    jclass cls = jni->GetObjectClass(thiz);
     if (cls == nullptr) {
+      return;
+    }
+    if (save_mid == nullptr) {
+      save_mid = jni->GetMethodID(cls, "onSaveQuetzal", "([B)Z");
+      if (save_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    if (restore_mid == nullptr) {
+      restore_mid = jni->GetMethodID(cls, "onRestoreQuetzal", "()[B");
+      if (restore_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    jni->DeleteLocalRef(cls);
+  }
+
+  bool call_save(const std::vector<std::uint8_t>& data) {
+    if (env == nullptr || self == nullptr || save_mid == nullptr) {
       return false;
     }
-    jmethodID mid = env->GetMethodID(cls, "onSaveQuetzal", "([B)Z");
-    if (mid == nullptr) {
-      env->ExceptionClear();
-      return false;
-    }
+    const jmethodID mid = save_mid;
     if (data.size() > static_cast<std::size_t>(INT32_MAX)) {
       return false;
     }
@@ -59,18 +77,10 @@ struct Engine {
 
   bool call_restore(std::vector<std::uint8_t>& out) {
     out.clear();
-    if (env == nullptr || self == nullptr) {
+    if (env == nullptr || self == nullptr || restore_mid == nullptr) {
       return false;
     }
-    jclass cls = env->GetObjectClass(self);
-    if (cls == nullptr) {
-      return false;
-    }
-    jmethodID mid = env->GetMethodID(cls, "onRestoreQuetzal", "()[B");
-    if (mid == nullptr) {
-      env->ExceptionClear();
-      return false;
-    }
+    const jmethodID mid = restore_mid;
     jobject result = env->CallObjectMethod(self, mid);
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
@@ -104,9 +114,11 @@ Java_org_quendor_app_QuendorEngine_nativeVersion(JNIEnv* env, jclass) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_quendor_app_QuendorEngine_nativeCreate(JNIEnv*, jobject) {
+Java_org_quendor_app_QuendorEngine_nativeCreate(JNIEnv* env, jobject self) {
   try {
-    return reinterpret_cast<jlong>(new Engine());
+    auto* engine = new Engine();
+    engine->cache_methods(env, self);
+    return reinterpret_cast<jlong>(engine);
   } catch (const std::exception&) {
     return 0;
   }
@@ -152,6 +164,7 @@ Java_org_quendor_app_QuendorEngine_nativeRun(JNIEnv* env, jobject self, jlong ha
   if (engine == nullptr) {
     return static_cast<jint>(quendor::RunState::StoppedError);
   }
+  engine->cache_methods(env, self);
   engine->env = env;
   engine->self = self;
   quendor::RunState state = quendor::RunState::StoppedError;
@@ -172,12 +185,16 @@ Java_org_quendor_app_QuendorEngine_nativeProvideInput(JNIEnv* env, jobject self,
   if (engine == nullptr || line == nullptr) {
     return JNI_FALSE;
   }
-  const char* chars = env->GetStringUTFChars(line, nullptr);
+  const jsize nchars = env->GetStringLength(line);
+  const jchar* chars = env->GetStringChars(line, nullptr);
   if (chars == nullptr) {
     return JNI_FALSE;
   }
-  const std::string text(chars);
-  env->ReleaseStringUTFChars(line, chars);
+  const std::string text =
+      quendor::utf16_to_utf8(reinterpret_cast<const std::uint16_t*>(chars),
+                             static_cast<std::size_t>(nchars < 0 ? 0 : nchars));
+  env->ReleaseStringChars(line, chars);
+  engine->cache_methods(env, self);
   engine->env = env;
   engine->self = self;
   bool ok = false;

@@ -1,5 +1,6 @@
 #include "android_host.hpp"
 #include "fixture_v3.hpp"
+#include "utf16_utf8.hpp"
 
 #include "quendor/vm.hpp"
 #include "quendor/zscii_utf8.hpp"
@@ -19,6 +20,18 @@ void expect(bool cond, const char* msg) {
   } else {
     std::printf("ok: %s\n", msg);
   }
+}
+
+void test_utf16_emoji_is_utf8() {
+  const std::uint16_t grin[] = {0xD83D, 0xDE00};
+  const std::string utf8 = quendor::utf16_to_utf8(grin, 2);
+  expect(utf8.size() == 4 && static_cast<unsigned char>(utf8[0]) == 0xF0 &&
+             static_cast<unsigned char>(utf8[1]) == 0x9F &&
+             static_cast<unsigned char>(utf8[2]) == 0x98 &&
+             static_cast<unsigned char>(utf8[3]) == 0x80,
+         "a supplementary character is one UTF-8 code point");
+  const std::uint16_t ascii[] = {'H', 'i'};
+  expect(quendor::utf16_to_utf8(ascii, 2) == "Hi", "BMP ASCII stays one byte");
 }
 
 void test_host_buffer() {
@@ -86,6 +99,7 @@ void test_score_probe_stays_off_the_screen() {
 }  // namespace
 
 int run_android_host_tests() {
+  test_utf16_emoji_is_utf8();
   test_host_buffer();
   test_score_probe_stays_off_the_screen();
   return g_fail;

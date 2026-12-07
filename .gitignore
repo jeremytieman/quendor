@@ -32,3 +32,13 @@ compile_commands.json
 *.apk
 *.aab
 *.keystore
+*.jks
+*.p12
+*.pfx
+
+# Player-supplied story files must not land in the Android tree.
+/hosts/android/**/*.z[1-8]
+/hosts/android/**/*.dat
+/hosts/android/**/*.zblorb
+/hosts/android/**/*.blb
+/hosts/android/**/*.zlb
