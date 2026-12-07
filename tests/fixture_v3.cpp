@@ -27,10 +27,10 @@ constexpr Address kDict = 0x0480;      // static
 constexpr Address kCode = 0x04C0;
 constexpr Address kSize = 0x0600;
 
-std::vector<Byte> make_v3_shell() {
+std::vector<Byte> make_shell(Byte version) {
   std::vector<Byte> m(kSize, 0);
 
-  write8(m, 0x00, 3);
+  write8(m, 0x00, version);
   write16(m, 0x02, 1);
   write16(m, 0x04, static_cast<Word>(kHigh));
   write16(m, 0x06, static_cast<Word>(kCode));
@@ -66,28 +66,47 @@ std::vector<Byte> make_v3_shell() {
   return m;
 }
 
-void write_dict_look_comma(std::vector<Byte>& m) {
-  // separators: ","
+std::vector<Byte> make_v3_shell() { return make_shell(3); }
+
+void write_dict_look_comma(std::vector<Byte>& m, ZVersion ver) {
+  const int nwords = (static_cast<int>(ver) >= 4) ? 3 : 2;
+  const int elen = nwords * 2;
   write8(m, kDict, 1);
   write8(m, kDict + 1, static_cast<Byte>(','));
-  write8(m, kDict + 2, 4);  // entry length
-  write16(m, kDict + 3, 2);  // 2 entries
+  write8(m, kDict + 2, static_cast<Byte>(elen));
+  write16(m, kDict + 3, 2);
 
   int nw = 0;
-  const auto enc_comma = encode_dictionary_word(",", ZVersion::V3, &nw);
-  const auto enc_look = encode_dictionary_word("look", ZVersion::V3, &nw);
-
-  // Sorted by encoded key: comma then look
-  Address e0 = kDict + 5;
-  write16(m, e0, enc_comma[0]);
-  write16(m, e0 + 2, enc_comma[1]);
-  Address e1 = e0 + 4;
-  write16(m, e1, enc_look[0]);
-  write16(m, e1 + 2, enc_look[1]);
+  const auto enc_comma = encode_dictionary_word(",", ver, &nw);
+  const auto enc_look = encode_dictionary_word("look", ver, &nw);
+  const bool comma_first = [&]() {
+    for (int i = 0; i < nwords; ++i) {
+      if (enc_comma[static_cast<std::size_t>(i)] != enc_look[static_cast<std::size_t>(i)]) {
+        return enc_comma[static_cast<std::size_t>(i)] < enc_look[static_cast<std::size_t>(i)];
+      }
+    }
+    return true;
+  }();
+  const auto& first = comma_first ? enc_comma : enc_look;
+  const auto& second = comma_first ? enc_look : enc_comma;
+  Address e = kDict + 5;
+  for (const auto* enc : {&first, &second}) {
+    for (int i = 0; i < nwords; ++i) {
+      write16(m, e, (*enc)[static_cast<std::size_t>(i)]);
+      e += 2;
+    }
+  }
 }
 
 void finalize(std::vector<Byte>& m) {
-  const Word scaled = static_cast<Word>(m.size() / 2);
+  const Byte ver = m[0];
+  int divisor = 2;
+  if (ver >= 4 && ver <= 5) {
+    divisor = 4;
+  } else if (ver >= 6) {
+    divisor = 8;
+  }
+  const Word scaled = static_cast<Word>(m.size() / static_cast<std::size_t>(divisor));
   write16(m, 0x1A, scaled);
   Word sum = 0;
   for (Address a = 0x40; a < m.size(); ++a) {
@@ -190,7 +209,7 @@ std::vector<Byte> make_status_v3() {
 
 std::vector<Byte> make_sread_v3() {
   auto m = make_v3_shell();
-  write_dict_look_comma(m);
+  write_dict_look_comma(m, ZVersion::V3);
 
   // text buffer max 60; parse max 4 words
   write8(m, kTextBuf, 60);
@@ -212,8 +231,8 @@ std::vector<Byte> make_sread_v3() {
 
 std::vector<Byte> make_tokenise_v3() {
   auto m = make_v3_shell();
-  write_dict_look_comma(m);
-  write8(m, kTextBuf, 60);
+  write_dict_look_comma(m, ZVersion::V3);
+  write8(m, kTextBuf, 120);  // 120 == 'x'; position 0 would echo this byte
   // V1–4 text: "look, go" + NUL
   const char* text = "look, go";
   for (int i = 0; text[i]; ++i) {
@@ -236,7 +255,7 @@ std::vector<Byte> make_tokenise_v3() {
 
 std::vector<Byte> make_tokenise_flag_v3() {
   auto m = make_v3_shell();
-  write_dict_look_comma(m);
+  write_dict_look_comma(m, ZVersion::V3);
   write8(m, kTextBuf, 60);
   const char* text = "look, go";
   for (int i = 0; text[i]; ++i) {
@@ -308,6 +327,47 @@ std::vector<Byte> make_save_in_call_v3() {
   write8(m, r++, 0xBA);    // quit on save fail
   write8(m, r++, 0xB0);    // rtrue
 
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_sread_v5() {
+  auto m = make_shell(5);
+  write_dict_look_comma(m, ZVersion::V5);
+  write8(m, kTextBuf, 120);
+  write8(m, kParseBuf, 4);
+  Address pc = kCode;
+  write8(m, pc++, 0xE4);
+  write8(m, pc++, 0x0F);
+  write16(m, pc, static_cast<Word>(kTextBuf));
+  pc += 2;
+  write16(m, pc, static_cast<Word>(kParseBuf));
+  pc += 2;
+  write8(m, pc++, 16);  // V5 read stores the terminator (G00)
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_tokenise_v5() {
+  auto m = make_shell(5);
+  write_dict_look_comma(m, ZVersion::V5);
+  // Max length 120 == 'x'. Text lives at byte 2; a position of 0 would read 'x'.
+  write8(m, kTextBuf, 120);
+  const char* text = "look, go";
+  write8(m, kTextBuf + 1, 8);
+  for (int i = 0; text[i]; ++i) {
+    write8(m, kTextBuf + 2 + i, static_cast<Byte>(text[i]));
+  }
+  write8(m, kParseBuf, 4);
+  Address pc = kCode;
+  write8(m, pc++, 0xFB);
+  write8(m, pc++, 0x0F);
+  write16(m, pc, static_cast<Word>(kTextBuf));
+  pc += 2;
+  write16(m, pc, static_cast<Word>(kParseBuf));
+  pc += 2;
+  write8(m, pc++, 0xBA);
   finalize(m);
   return m;
 }

@@ -468,7 +468,10 @@ void Vm::do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag) 
   const Address dict_addr =
       (dictionary != 0) ? static_cast<Address>(dictionary) : header_.dictionary;
   const std::string stored = read_text_buffer_chars(text_buf);
-  const auto tokens = lexical_analyse(mem_, header_, dict_addr, stored);
+  // Position is the byte offset in the text buffer. V1–4 text starts at byte 1;
+  // V5+ has a count in byte 1, so characters start at byte 2.
+  const int text_origin = (static_cast<int>(header_.version) <= 4) ? 1 : 2;
+  const auto tokens = lexical_analyse(mem_, header_, dict_addr, stored, text_origin);
   write_parse_buffer(mem_, parse_buf, tokens, flag != 0);
 }
 

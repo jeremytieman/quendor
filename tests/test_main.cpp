@@ -239,9 +239,16 @@ void test_sread_tokenise() {
   constexpr quendor::Address kTextBuf = 0x0400;
   constexpr quendor::Address kParseBuf = 0x0440;
 
-  // Lower-cased, zero-terminated
-  expect(vm.memory().read8(kTextBuf + 1) == static_cast<quendor::Byte>('l'), "text[0]=l");
-  expect(vm.memory().read8(kTextBuf + 2) == static_cast<quendor::Byte>('o'), "text[1]=o");
+  // Lower-cased, zero-terminated, max-length byte left alone. No stray prefix.
+  expect(vm.memory().read8(kTextBuf) == 60, "V3 text max-length unchanged");
+  expect(vm.memory().read8(kTextBuf + 1) == static_cast<quendor::Byte>('l'), "text[1]=l");
+  expect(vm.memory().read8(kTextBuf + 2) == static_cast<quendor::Byte>('o'), "text[2]=o");
+  expect(vm.memory().read8(kTextBuf + 3) == static_cast<quendor::Byte>('o'), "text[3]=o");
+  expect(vm.memory().read8(kTextBuf + 4) == static_cast<quendor::Byte>('k'), "text[4]=k");
+  expect(vm.memory().read8(kTextBuf + 5) == static_cast<quendor::Byte>(','), "text[5]=comma");
+  expect(vm.memory().read8(kTextBuf + 6) == static_cast<quendor::Byte>(' '), "text[6]=space");
+  expect(vm.memory().read8(kTextBuf + 7) == static_cast<quendor::Byte>('g'), "text[7]=g");
+  expect(vm.memory().read8(kTextBuf + 8) == static_cast<quendor::Byte>('o'), "text[8]=o");
   // "look, go" = 8 chars
   expect(vm.memory().read8(kTextBuf + 1 + 8) == 0, "zero terminator");
 
@@ -252,11 +259,18 @@ void test_sread_tokenise() {
   const auto w0 = vm.memory().read16(kParseBuf + 2);
   expect(w0 != 0, "word0 dict addr for look");
   expect(vm.memory().read8(kParseBuf + 4) == 4, "look length 4");
-  expect(vm.memory().read8(kParseBuf + 5) == 0, "look pos 0");
+  // First word sits at buffer byte 1. Position 0 would include the max-length byte.
+  expect(vm.memory().read8(kParseBuf + 5) == 1, "V3 first word position is 1");
+  expect(vm.memory().read8(kTextBuf + vm.memory().read8(kParseBuf + 5)) ==
+             static_cast<quendor::Byte>('l'),
+         "V3 position points at 'l'");
 
   expect(vm.memory().read8(kParseBuf + 2 + 4 + 2) == 1, "comma length 1");
+  expect(vm.memory().read8(kParseBuf + 2 + 4 + 3) == 5, "V3 comma position is 5");
   const auto w2dict = vm.memory().read16(kParseBuf + 2 + 8);
   expect(w2dict == 0, "go not in dict -> 0");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 2) == 2, "go length 2");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 3) == 7, "V3 go position is 7");
 
   expect(host.transcript.find("look, go") != std::string::npos ||
              host.transcript.find("look, go\n") != std::string::npos ||
@@ -279,6 +293,7 @@ void test_tokenise_opcode() {
     std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
   }
 
+  constexpr quendor::Address kTextBuf = 0x0400;
   constexpr quendor::Address kParseBuf = 0x0440;
   const auto nwords = vm.memory().read8(kParseBuf + 1);
   expect(nwords == 3, "tokenise parsed 3 words");
@@ -286,11 +301,74 @@ void test_tokenise_opcode() {
   const auto w0 = vm.memory().read16(kParseBuf + 2);
   expect(w0 != 0, "tokenise look dict addr");
   expect(vm.memory().read8(kParseBuf + 4) == 4, "tokenise look length");
-  expect(vm.memory().read8(kParseBuf + 5) == 0, "tokenise look pos");
+  expect(vm.memory().read8(kTextBuf) == 120, "V3 tokenise leaves max-length 120");
+  expect(vm.memory().read8(kParseBuf + 5) == 1, "V3 tokenise first word position is 1");
+  expect(vm.memory().read8(kTextBuf + 1) == static_cast<quendor::Byte>('l'),
+         "V3 tokenise text starts at byte 1");
 
   expect(vm.memory().read8(kParseBuf + 2 + 4 + 2) == 1, "tokenise comma length");
+  expect(vm.memory().read8(kParseBuf + 2 + 4 + 3) == 5, "V3 tokenise comma position is 5");
   const auto w2dict = vm.memory().read16(kParseBuf + 2 + 8);
   expect(w2dict == 0, "tokenise go not in dict -> 0");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 2) == 2, "tokenise go length");
+  expect(vm.memory().read8(kParseBuf + 2 + 8 + 3) == 7, "V3 tokenise go position is 7");
+}
+
+void test_v5_parse_positions() {
+  constexpr quendor::Address kTextBuf = 0x0400;
+  constexpr quendor::Address kParseBuf = 0x0440;
+
+  {
+    quendor::StringHost host;
+    host.input_queue.push_back("Look, GO");
+    quendor::Vm vm(host);
+    std::string err;
+    expect(vm.load(quendor::test::make_sread_v5(), &err), "V5 sread load");
+    const auto st = vm.run(1000);
+    expect(st == quendor::RunState::StoppedQuit, "V5 sread quit");
+    if (st != quendor::RunState::StoppedQuit) {
+      std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
+    }
+    expect(vm.memory().read8(kTextBuf) == 120, "V5 sread leaves max length");
+    expect(vm.memory().read8(kTextBuf + 1) == 8, "V5 sread stores character count");
+    const char* want = "look, go";
+    bool text_ok = true;
+    for (int i = 0; want[i]; ++i) {
+      if (vm.memory().read8(kTextBuf + 2 + i) != static_cast<quendor::Byte>(want[i])) {
+        text_ok = false;
+      }
+    }
+    expect(text_ok, "V5 sread text starts at byte 2, lowercased");
+    expect(vm.memory().read8(kParseBuf + 1) == 3, "V5 sread parsed 3 words");
+    expect(vm.memory().read8(kParseBuf + 4) == 4, "V5 sread look length 4");
+    expect(vm.memory().read8(kParseBuf + 5) == 2, "V5 first word position is 2");
+    expect(vm.memory().read8(kTextBuf + vm.memory().read8(kParseBuf + 5)) ==
+               static_cast<quendor::Byte>('l'),
+           "V5 position points at 'l'");
+    expect(vm.memory().read16(kParseBuf + 2) != 0, "V5 sread look in dict");
+    expect(vm.memory().read8(kParseBuf + 8) == 1, "V5 sread comma length 1");
+    expect(vm.memory().read8(kParseBuf + 9) == 6, "V5 comma position is 6");
+    expect(vm.memory().read16(kParseBuf + 10) == 0, "V5 sread go not in dict");
+    expect(vm.memory().read8(kParseBuf + 12) == 2, "V5 sread go length 2");
+    expect(vm.memory().read8(kParseBuf + 13) == 8, "V5 go position is 8");
+  }
+
+  {
+    quendor::StringHost host;
+    quendor::Vm vm(host);
+    std::string err;
+    expect(vm.load(quendor::test::make_tokenise_v5(), &err), "V5 tokenise load");
+    const auto st = vm.run(1000);
+    expect(st == quendor::RunState::StoppedQuit, "V5 tokenise quit");
+    expect(vm.memory().read8(kTextBuf) == 120, "V5 tokenise max-length byte is 'x'");
+    expect(vm.memory().read8(kParseBuf + 5) == 2, "V5 tokenise first word position is 2");
+    expect(vm.memory().read8(kParseBuf + 4) == 4, "V5 tokenise look length 4");
+    expect(vm.memory().read8(kParseBuf + 9) == 6, "V5 tokenise comma position is 6");
+    expect(vm.memory().read8(kParseBuf + 8) == 1, "V5 tokenise comma length 1");
+    expect(vm.memory().read8(kParseBuf + 13) == 8, "V5 tokenise go position is 8");
+    expect(vm.memory().read8(kParseBuf + 12) == 2, "V5 tokenise go length 2");
+    expect(vm.memory().read16(kParseBuf + 2) != 0, "V5 tokenise look in dict");
+  }
 }
 
 void test_tokenise_flag_preserves_unknown() {
@@ -913,6 +991,7 @@ int main() {
   test_show_status();
   test_sread_tokenise();
   test_tokenise_opcode();
+  test_v5_parse_positions();
   test_tokenise_flag_preserves_unknown();
   test_quetzal_dummy_oldest_frame();
   test_quetzal_catch_cookie_roundtrip();
