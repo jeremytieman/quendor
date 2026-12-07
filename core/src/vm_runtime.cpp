@@ -43,6 +43,7 @@ std::string to_lower_zscii(std::string s) {
 }  // namespace
 
 bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
+  clear_score_cache();
   story_image_ = story_bytes;
   const LoadResult r = load_story_bytes(mem_, std::move(story_bytes));
   if (!r.ok) {
@@ -60,6 +61,7 @@ bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
 }
 
 bool Vm::load_file(const std::string& path, std::string* error_out) {
+  clear_score_cache();
   const LoadResult r = load_story_file(mem_, path);
   if (!r.ok) {
     if (error_out) {
@@ -169,6 +171,12 @@ bool Vm::provide_input(const std::string& line) {
 }
 
 void Vm::fail(const std::string& msg) {
+  if (probe_active_) {
+    end_probe();
+    state_ = RunState::StoppedError;
+    last_error_ = msg;
+    return;
+  }
   last_error_ = msg;
   state_ = RunState::StoppedError;
   host_.fatal(msg);
@@ -294,6 +302,18 @@ void Vm::set_stream2(bool on) {
 }
 
 void Vm::print_zscii(Word z) {
+  if (probe_active_ && stream3_.empty()) {
+    // Screen and transcript stay quiet. Stream 3 still writes memory, which
+    // the snapshot restore throws away.
+    if (stream1_) {
+      if (z == 13) {
+        probe_capture_.push_back('\n');
+      } else if (z >= 32 && z < 127) {
+        probe_capture_.push_back(static_cast<char>(z));
+      }
+    }
+    return;
+  }
   if (!stream3_.empty()) {
     MemStream& top = stream3_.back();
     // Store ZSCII as bytes; newline is 13. Bound to capacity / memory end.
@@ -378,6 +398,9 @@ void Vm::output_stream_op(std::int16_t number, Word table) {
 }
 
 void Vm::update_status_line() {
+  if (probe_active_) {
+    return;
+  }
   const int ver = static_cast<int>(header_.version);
   if (ver < 1 || ver > 3) {
     return;
@@ -415,12 +438,19 @@ void Vm::update_status_line() {
   } else {
     const int score = static_cast<int>(static_cast<std::int16_t>(g1));
     const unsigned moves = static_cast<unsigned>(g2);
-    right = format_score_moves(score, moves);
+    std::optional<int> max_score;
+    if (score_cached_ && score_known_ && score_cache_matches()) {
+      max_score = score_max_;
+    }
+    right = format_score_moves(score, moves, max_score);
   }
   host_.draw_status(left, right);
 }
 
 void Vm::echo_player_input(const std::string& line) {
+  if (probe_active_) {
+    return;
+  }
   // Host echoes typed characters to the screen (stream 1) while reading.
   // VM records transcript (stream 2) and command script (stream 4).
   if (stream2_on()) {
@@ -478,7 +508,146 @@ void Vm::do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag) 
   write_parse_buffer(mem_, parse_buf, tokens, flag != 0);
 }
 
+Vm::ScoreCacheKey Vm::current_score_key() const {
+  ScoreCacheKey key;
+  key.release = header_.release;
+  key.checksum = header_.checksum;
+  std::memcpy(key.serial, header_.serial, 6);
+  return key;
+}
+
+bool Vm::score_cache_matches() const { return score_cached_ && score_key_ == current_score_key(); }
+
+void Vm::clear_score_cache() {
+  score_cached_ = false;
+  score_known_ = false;
+  score_max_ = 0;
+  score_key_ = {};
+  score_probe_count_ = 0;
+}
+
+void Vm::end_probe() { probe_stop_ = true; }
+
+Vm::VmSnapshot Vm::take_snapshot() const {
+  VmSnapshot snap;
+  snap.memory.assign(mem_.data(), mem_.data() + mem_.size());
+  snap.static_base = mem_.static_base();
+  snap.frames = stack_.frames();
+  snap.eval = stack_.eval_stack();
+  snap.header = header_;
+  snap.pc = pc_;
+  snap.state = state_;
+  snap.last_error = last_error_;
+  snap.rng = rng_;
+  snap.rng_predictable = rng_predictable_;
+  snap.rng_pred_mod = rng_pred_mod_;
+  snap.rng_pred_next = rng_pred_next_;
+  snap.stream1 = stream1_;
+  snap.stream4 = stream4_;
+  snap.stream3 = stream3_;
+  snap.pending_sread = pending_sread_;
+  snap.pending_text = pending_text_;
+  snap.pending_parse = pending_parse_;
+  return snap;
+}
+
+void Vm::restore_snapshot(const VmSnapshot& snap) {
+  if (snap.memory.size() == mem_.size()) {
+    std::memcpy(mem_.data(), snap.memory.data(), snap.memory.size());
+  }
+  mem_.set_static_base(snap.static_base);
+  header_ = snap.header;
+  objects_.reset(&mem_, &header_);
+  stack_.load_state(snap.frames, snap.eval);
+  pc_ = snap.pc;
+  state_ = snap.state;
+  last_error_ = snap.last_error;
+  rng_ = snap.rng;
+  rng_predictable_ = snap.rng_predictable;
+  rng_pred_mod_ = snap.rng_pred_mod;
+  rng_pred_next_ = snap.rng_pred_next;
+  stream1_ = snap.stream1;
+  stream4_ = snap.stream4;
+  stream3_ = snap.stream3;
+  pending_sread_ = snap.pending_sread;
+  pending_text_ = snap.pending_text;
+  pending_parse_ = snap.pending_parse;
+}
+
+void Vm::probe_score_max(Word text_buf, Word parse_buf) {
+  if (static_cast<int>(header_.version) != 3 || mem_.size() < 2) {
+    return;
+  }
+  if ((mem_.read8(0x01) & 0x02) != 0) {
+    return;  // time game: Flags1 bit 1
+  }
+  if (score_cache_matches()) {
+    return;
+  }
+
+  const VmSnapshot snap = take_snapshot();
+  probe_capture_.clear();
+  probe_stop_ = false;
+  probe_active_ = true;
+  ++score_probe_count_;
+
+  try {
+    finish_sread(text_buf, parse_buf, "score");
+    std::uint64_t n = 0;
+    constexpr std::uint64_t kBudget = 200000;
+    while (state_ == RunState::Running && !probe_stop_ && n < kBudget) {
+      try {
+        step();
+      } catch (const std::exception&) {
+        end_probe();
+        break;
+      }
+      ++n;
+    }
+  } catch (const std::exception&) {
+    end_probe();
+  } catch (...) {
+    end_probe();
+  }
+
+  const std::string captured = probe_capture_;
+  probe_active_ = false;
+  probe_stop_ = false;
+  probe_capture_.clear();
+  restore_snapshot(snap);
+
+  const auto parsed = parse_possible_score(captured);
+  score_key_ = current_score_key();
+  score_cached_ = true;
+  if (parsed.has_value() && *parsed > 0) {
+    score_known_ = true;
+    score_max_ = *parsed;
+  } else {
+    score_known_ = false;
+    score_max_ = 0;
+  }
+}
+
+std::string Vm::rng_fingerprint() const {
+  auto copy = rng_;
+  std::string out = rng_predictable_ ? "P" : "R";
+  out += std::to_string(rng_pred_mod_);
+  out += '/';
+  out += std::to_string(rng_pred_next_);
+  out += ':';
+  for (int i = 0; i < 4; ++i) {
+    out += std::to_string(copy());
+    out += ',';
+  }
+  return out;
+}
+
 void Vm::do_sread(Word text_buf, Word parse_buf) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  probe_score_max(text_buf, parse_buf);
   const int ver = static_cast<int>(header_.version);
   if (ver <= 3) {
     update_status_line();
@@ -632,6 +801,10 @@ void Vm::apply_branch_bytes(Address branch_pc, bool condition) {
 }
 
 void Vm::do_save(const Instruction& insn) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
   const int ver = static_cast<int>(header_.version);
   Address resume = 0;
   if (ver <= 3) {
@@ -684,6 +857,10 @@ void Vm::restore_soft_fail(const Instruction& insn, const std::string& why) {
 }
 
 void Vm::do_restore(const Instruction& insn) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
   // Any failure here must branch/store false and leave the machine as it was.
   // fatal() is not reachable from restore input.
   try {

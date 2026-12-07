@@ -49,6 +49,10 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         do_restore(insn);
         return;
       case 7:  // restart
+        if (probe_active_) {
+          end_probe();
+          return;
+        }
         restart();
         return;
       case 8:  // ret_popped
@@ -62,12 +66,18 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         }
         return;
       case 10:  // quit
+        if (probe_active_) {
+          end_probe();
+        }
         state_ = RunState::StoppedQuit;
         return;
       case 11:  // new_line
         print_zscii(13);
         return;
       case 12:  // show_status — V1–3 draw; later versions nop
+        if (probe_active_) {
+          return;
+        }
         if (ver <= 3) {
           update_status_line();
         }
@@ -361,6 +371,9 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       }
       case 10:  // split_window — later
       case 11:  // set_window
+        if (probe_active_) {
+          end_probe();
+        }
         return;
       case 19: {  // output_stream
         const auto num = signed16(ops[0]);
@@ -370,6 +383,9 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       }
       case 20:  // input_stream — later
       case 21:  // sound_effect
+        if (probe_active_) {
+          end_probe();
+        }
         return;
       case 25: {  // call_vn
         const Word packed = ops[0];

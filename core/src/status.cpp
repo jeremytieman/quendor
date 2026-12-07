@@ -1,5 +1,6 @@
 #include "quendor/status.hpp"
 
+#include <cctype>
 #include <cstdio>
 
 namespace quendor {
@@ -34,10 +35,46 @@ std::string fit_location(const std::string& left, int room) {
 
 }  // namespace
 
-std::string format_score_moves(int score, unsigned moves) {
+std::string format_score_moves(int score, unsigned moves, std::optional<int> max_score) {
   char buf[80];
-  std::snprintf(buf, sizeof(buf), "Score: %d   Moves: %u", score, moves);
+  if (max_score.has_value()) {
+    std::snprintf(buf, sizeof(buf), "Score: %d/%d   Moves: %u", score, *max_score, moves);
+  } else {
+    std::snprintf(buf, sizeof(buf), "Score: %d   Moves: %u", score, moves);
+  }
   return buf;
+}
+
+std::optional<int> parse_possible_score(const std::string& text) {
+  std::string lower;
+  lower.reserve(text.size());
+  for (unsigned char ch : text) {
+    lower.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  auto number_after = [&](const char* phrase) -> std::optional<int> {
+    const std::string key(phrase);
+    const auto at = lower.find(key);
+    if (at == std::string::npos) {
+      return std::nullopt;
+    }
+    std::size_t i = at + key.size();
+    while (i < lower.size() && lower[i] == ' ') {
+      ++i;
+    }
+    if (i >= lower.size() || lower[i] < '0' || lower[i] > '9') {
+      return std::nullopt;
+    }
+    int value = 0;
+    while (i < lower.size() && lower[i] >= '0' && lower[i] <= '9') {
+      value = value * 10 + (lower[i] - '0');
+      ++i;
+    }
+    return value;
+  };
+  if (const auto out = number_after("out of a possible ")) {
+    return out;
+  }
+  return number_after("of a possible ");
 }
 
 std::string format_time_status(const std::string& clock) { return "Time: " + clock; }
