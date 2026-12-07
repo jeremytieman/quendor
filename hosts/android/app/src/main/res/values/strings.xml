@@ -13,4 +13,12 @@
     <string name="prompt">&gt;\u0020</string>
     <string name="command_hint">Command</string>
     <string name="send">Send</string>
+    <string name="save_title">Save game</string>
+    <string name="save_name">Save name</string>
+    <string name="save_confirm">Save</string>
+    <string name="save_name_rejected">Use a short name made of letters, numbers, spaces, dots, or dashes.</string>
+    <string name="save_replace">Replace %1$s?</string>
+    <string name="save_replace_yes">Replace</string>
+    <string name="restore_title">Restore game</string>
+    <string name="restore_empty">No saved games yet.</string>
 </resources>

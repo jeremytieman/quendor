@@ -7,6 +7,7 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 | [`0001-v3-testing-pause.md`](0001-v3-testing-pause.md) | V3 testing-pause carve-out + MIT license | Accepted |
 | [`0002-rng-mt19937.md`](0002-rng-mt19937.md) | RNG: mt19937, rejection sampling, counting mode | Accepted |
 | [`0003-android-text-view.md`](0003-android-text-view.md) | Android transcript wraps in the text view | Accepted |
+| [`0004-android-quetzal-files.md`](0004-android-quetzal-files.md) | Android Quetzal files stay in app-private storage | Accepted |
 | [`0005-android-script-noop.md`](0005-android-script-noop.md) | Android text MVP does not write script or transcript files | Accepted |
 
 ## Template
