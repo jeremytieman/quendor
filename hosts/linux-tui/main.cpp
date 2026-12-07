@@ -114,6 +114,7 @@ class StdioHost final : public quendor::HostPort {
   bool screen_mode_ = false;
   int rows_ = 24;
   int cols_ = 80;
+  int last_out_ = 0;
   std::string status_left_;
   std::string status_right_;
 
@@ -180,14 +181,23 @@ class StdioHost final : public quendor::HostPort {
     return true;
   }
 
+  void note_output(int ch) {
+    if (ch != 0) {
+      last_out_ = ch;
+    }
+  }
+
   void print_char(std::uint16_t zscii) override {
     note_resize();
     if (zscii == 13) {
       std::fputc('\n', stdout);
+      note_output('\n');
     } else if (zscii >= 32 && zscii < 127) {
       std::fputc(static_cast<int>(zscii), stdout);
+      note_output(static_cast<int>(zscii));
     } else if (zscii != 0) {
       std::fputc('?', stdout);
+      note_output('?');
     }
   }
 
@@ -202,9 +212,18 @@ class StdioHost final : public quendor::HostPort {
     paint_status();
   }
 
+  void prompt_space() {
+    // Games often print ">" with no trailing space. Don't add one if they already did.
+    if (last_out_ == '>') {
+      std::fputc(' ', stdout);
+      last_out_ = ' ';
+    }
+  }
+
   bool read_line(std::string& out) override {
     out.clear();
     note_resize();
+    prompt_space();
     std::fflush(stdout);
     if (!screen_mode_) {
       if (!std::getline(std::cin, out)) {
@@ -335,6 +354,7 @@ class StdioHost final : public quendor::HostPort {
     if (screen_mode_) {
       std::fprintf(stdout, "\n[%s]\n", message.c_str());
       std::fflush(stdout);
+      last_out_ = '\n';
     } else {
       std::fprintf(stderr, "quendor: %s\n", message.c_str());
     }
