@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstring>
 #include <cstdio>
 #include <random>
@@ -535,21 +534,15 @@ void Vm::reseed_unpredictable() {
   rng_predictable_ = false;
   rng_pred_mod_ = 0;
   rng_pred_next_ = 1;
-  std::uint32_t s = 0;
-  try {
-    std::random_device rd;
-    s = static_cast<std::uint32_t>(rd());
-  } catch (...) {
-    s = 0;
-  }
-  const auto ticks = static_cast<std::uint32_t>(
-      std::chrono::high_resolution_clock::now().time_since_epoch().count());
-  s ^= ticks;
-  s *= 0x9E3779B9u;
-  if (s == 0) {
-    s = 0x6D2B79F5u;
-  }
-  rng_state_ = s;
+  std::random_device rd;
+  rng_.seed(rd());
+}
+
+void Vm::enter_predictable(std::uint32_t mag) {
+  rng_predictable_ = true;
+  rng_pred_mod_ = mag;
+  rng_pred_next_ = 1;
+  rng_.seed(mag);
 }
 
 void Vm::seed_random(int seed) {
@@ -565,26 +558,18 @@ void Vm::seed_random(int seed) {
   } else {
     mag = static_cast<std::uint32_t>(seed);
   }
-  rng_predictable_ = true;
-  rng_pred_mod_ = mag;
-  rng_pred_next_ = 1;
-  rng_state_ = mag * 0x9E3779B9u + 1u;
-  if (rng_state_ == 0) {
-    rng_state_ = 1;
-  }
+  enter_predictable(mag);
 }
 
 Word Vm::random_uniform(Word range) {
-  // Rejection sampling: a 16-bit LCG modulo range was biased and, with
-  // multiplier 0x41C6, collapsed to a 16-state cycle (random 2 always
-  // returned 2). This 32-bit LCG has full period; discard the leftover
-  // tail so every residue in 0..range-1 is equally likely.
+  // Own rejection sampling, not std::uniform_int_distribution: the Standard
+  // library mapping is not required to be identical across platforms.
+  // Discard values in the leftover tail so each residue 0..range-1 is equal.
   const std::uint32_t r = range;
   const std::uint64_t bound = (0x100000000ull / r) * static_cast<std::uint64_t>(r);
   std::uint32_t x = 0;
   do {
-    rng_state_ = rng_state_ * 1664525u + 1013904223u;
-    x = rng_state_;
+    x = rng_();
   } while (static_cast<std::uint64_t>(x) >= bound);
   return static_cast<Word>(static_cast<std::uint32_t>(x % r) + 1u);
 }
@@ -599,13 +584,7 @@ Word Vm::random_op(Word range) {
     // 0x8000 is -32768; negating that signed value is undefined.
     const std::uint32_t mag =
         (range == 0x8000) ? 32768u : static_cast<std::uint32_t>(-signed_range);
-    rng_predictable_ = true;
-    rng_pred_mod_ = mag;
-    rng_pred_next_ = 1;
-    rng_state_ = mag * 0x9E3779B9u + 1u;
-    if (rng_state_ == 0) {
-      rng_state_ = 1;
-    }
+    enter_predictable(mag);
     return 0;
   }
   // Standards remark (03c §14): |S| < 1000 cycles 1..S, then folds into 1..range.

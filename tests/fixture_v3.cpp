@@ -452,6 +452,20 @@ std::vector<Byte> make_random_draws_v3() {
   return m;
 }
 
+std::vector<Byte> make_random_fixed_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  for (int i = 0; i < 6; ++i) {
+    emit_random_large(m, pc, 10, static_cast<Byte>(16 + i));
+  }
+  for (int i = 0; i < 6; ++i) {
+    emit_random_large(m, pc, 100, static_cast<Byte>(22 + i));
+  }
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
 std::vector<Byte> make_random_hist_v3() {
   auto m = make_v3_shell();
   Address pc = kCode;

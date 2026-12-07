@@ -10,6 +10,7 @@
 #include "quendor/types.hpp"
 
 #include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -63,8 +64,8 @@ class Vm {
   Address pc_ = 0;
   RunState state_ = RunState::StoppedQuit;
   std::string last_error_;
-  // 32-bit LCG state. Not part of Quetzal saved state (03c §14).
-  std::uint32_t rng_state_ = 1;
+  // Not part of Quetzal saved state (03c §14). Seeded per decision 0002.
+  std::mt19937 rng_{};
   bool rng_predictable_ = false;
   std::uint32_t rng_pred_mod_ = 0;   // |seed|; cycle 1..mod when 1..999
   std::uint32_t rng_pred_next_ = 1;
@@ -108,6 +109,7 @@ class Vm {
 
   Word random_op(Word range);
   void reseed_unpredictable();
+  void enter_predictable(std::uint32_t mag);
   [[nodiscard]] Word random_uniform(Word range);
 
   void apply_rst_header_fields();

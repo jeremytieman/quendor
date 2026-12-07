@@ -32,7 +32,7 @@ From `docs/spec/04` — must be decided before locking related behaviour (not al
 | Q-STK-1/2/4 | Stack size; unified vs split; V6 user-stack growth | P1 / P7 |
 | Q-SCR-* / Q-IO-* | Split/cursor quirks; transcript prompts; Android file sandbox | P2 / Android |
 | Q-SAV-* | Undo depth; EXT prompt defaults; association strictness | P3 |
-| Q-RND-1 | Predictable RNG for tests | P1 tests |
+| Q-RND-1 | Predictable RNG for tests | Decided — [`0002`](../decisions/0002-rng-mt19937.md) |
 | Q-SCOPE-* | Ship profiles (text / +sound / full V6); Standard revision at v1.0 | Release |
 | Q-SCR-5 | V6 host details (partially answered: later graphics host exists; UX stack TBD) | P8 |
 

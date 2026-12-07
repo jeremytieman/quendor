@@ -1054,6 +1054,46 @@ void test_random_opcode() {
          "failed restore leaves the predictable sequence running");
 }
 
+void test_rng_seed_12345() {
+  // std::mt19937(12345) then rejection sampling. Hardcoded so a library
+  // change that reshuffles the sequence fails here.
+  const quendor::Word range10[] = {1, 2, 6, 4, 5, 8};
+  const quendor::Word range100[] = {11, 59, 22, 51, 22, 66};
+  auto check = [&](int seed, const char* label) {
+    quendor::StringHost host;
+    quendor::Vm vm(host);
+    std::string err;
+    expect(vm.load(quendor::test::make_random_fixed_v3(), &err), label);
+    vm.seed_random(seed);
+    expect(vm.run(1000) == quendor::RunState::StoppedQuit, label);
+    bool ok10 = true;
+    bool ok100 = true;
+    for (int i = 0; i < 6; ++i) {
+      if (g(vm, i) != range10[i]) {
+        ok10 = false;
+      }
+      if (g(vm, 6 + i) != range100[i]) {
+        ok100 = false;
+      }
+    }
+    expect(ok10, label);
+    expect(ok100, label);
+    if (!ok10 || !ok100) {
+      std::fprintf(stderr, "  %s 10:", label);
+      for (int i = 0; i < 6; ++i) {
+        std::fprintf(stderr, " %u", g(vm, i));
+      }
+      std::fprintf(stderr, " 100:");
+      for (int i = 0; i < 6; ++i) {
+        std::fprintf(stderr, " %u", g(vm, 6 + i));
+      }
+      std::fprintf(stderr, "\n");
+    }
+  };
+  check(12345, "rng-seed 12345 range 10 and 100");
+  check(-12345, "rng-seed -12345 matches |seed|");
+}
+
 void test_random_distribution() {
   constexpr int kSamples = 2000;
   const int ranges[] = {2, 3, 7, 10, 16};
@@ -1209,6 +1249,7 @@ int main() {
   test_quetzal_roundtrip_pad_and_corrupt();
   test_random_opcode();
   test_random_distribution();
+  test_rng_seed_12345();
   test_object_tree_attrs_and_signed();
   g_failures += run_tui_screen_tests();
   if (g_failures) {
