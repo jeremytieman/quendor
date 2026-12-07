@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "quendor/host_port.hpp"
+#include "quendor/status.hpp"
 #include "quendor/text.hpp"
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
@@ -65,69 +66,6 @@ void on_fatal_signal(int sig) {
   ::raise(sig);
 }
 
-std::string fit_left(const std::string& left, int room) {
-  if (room <= 0) {
-    return {};
-  }
-  if (static_cast<int>(left.size()) <= room) {
-    return left;
-  }
-  if (room <= 3) {
-    return left.substr(0, static_cast<std::size_t>(room));
-  }
-  const int keep = room - 3;
-  int brk = -1;
-  for (int i = keep - 1; i >= 0; --i) {
-    if (left[static_cast<std::size_t>(i)] == ' ') {
-      brk = i;
-      break;
-    }
-  }
-  std::string out = (brk > 0) ? left.substr(0, static_cast<std::size_t>(brk))
-                              : left.substr(0, static_cast<std::size_t>(keep));
-  out += "...";
-  if (static_cast<int>(out.size()) > room) {
-    out.resize(static_cast<std::size_t>(room));
-  }
-  return out;
-}
-
-// Whole row, location on the left, score/time block flush right.
-// At least 8 columns are held for the right block when the row is wide enough.
-std::string format_status_line(const std::string& left, const std::string& right, int cols) {
-  if (cols < 1) {
-    return {};
-  }
-  std::string line(static_cast<std::size_t>(cols), ' ');
-  int rsz = static_cast<int>(right.size());
-  if (rsz > cols) {
-    rsz = cols;
-  }
-  const int rpos = cols - rsz;
-  for (int i = 0; i < rsz; ++i) {
-    line[static_cast<std::size_t>(rpos + i)] = right[static_cast<std::size_t>(i)];
-  }
-  int reserve = static_cast<int>(right.size());
-  if (reserve < 8) {
-    reserve = 8;
-  }
-  if (reserve > cols) {
-    reserve = cols;
-  }
-  int left_room = cols - reserve;
-  if (left_room > 0) {
-    --left_room;
-  }
-  if (left_room < 0) {
-    left_room = 0;
-  }
-  const std::string fitted = fit_left(left, left_room);
-  for (int i = 0; i < static_cast<int>(fitted.size()) && i < cols; ++i) {
-    line[static_cast<std::size_t>(i)] = fitted[static_cast<std::size_t>(i)];
-  }
-  return line;
-}
-
 class StdioHost final : public quendor::HostPort {
  public:
   std::string save_path = "quendor.sav";
@@ -156,7 +94,8 @@ class StdioHost final : public quendor::HostPort {
     if (!screen_mode_) {
       return;
     }
-    const std::string line = format_status_line(status_left_, status_right_, cols_);
+    const std::string line =
+        quendor::compose_status_line(status_left_, status_right_, cols_);
     // Disable autowrap so a full-width row does not scroll the status line.
     std::fputs("\033[?7l\0337\033[1;1H\033[7m", stdout);
     std::fwrite(line.data(), 1, line.size(), stdout);
@@ -242,7 +181,13 @@ class StdioHost final : public quendor::HostPort {
     status_left_ = left;
     status_right_ = right;
     if (!screen_mode_) {
-      std::fprintf(stderr, "\r\033[7m %-40.40s %8s \033[0m\n", left.c_str(), right.c_str());
+      int cols = 80;
+      struct winsize ws;
+      if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) {
+        cols = ws.ws_col;
+      }
+      const std::string line = quendor::compose_status_line(left, right, cols);
+      std::fprintf(stderr, "\r\033[7m%s\033[0m\n", line.c_str());
       return;
     }
     note_resize();
