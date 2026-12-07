@@ -118,5 +118,12 @@ class QuendorEngine {
 
         @JvmStatic
         external fun nativeVersion(): String
+
+        /** V3 pause: versions 1–3. The core owns the check. */
+        @JvmStatic
+        fun storyVersionAccepted(version: Int): Boolean = nativeStoryVersionAccepted(version)
+
+        @JvmStatic
+        private external fun nativeStoryVersionAccepted(version: Int): Boolean
     }
 }

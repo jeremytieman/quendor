@@ -39,8 +39,14 @@ object Transcript {
         return out.toString()
     }
 
-    fun outputChunk(text: String, diagnostic: String, fatal: String): String =
-        appendOutput("", text, diagnostic, fatal)
+    fun outputChunk(text: String, diagnostic: String, fatal: String): String {
+        val body = appendOutput("", text, diagnostic, fatal)
+        // A chunk that starts with '[' would stick to the previous screen line.
+        if (body.startsWith("[")) {
+            return "\n$body"
+        }
+        return body
+    }
 }
 
 /**

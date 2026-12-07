@@ -113,6 +113,11 @@ Java_org_quendor_app_QuendorEngine_nativeVersion(JNIEnv* env, jclass) {
   return env->NewStringUTF(quendor::version());
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeStoryVersionAccepted(JNIEnv*, jclass, jint version) {
+  return quendor::story_version_accepted(version) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_quendor_app_QuendorEngine_nativeCreate(JNIEnv* env, jobject self) {
   try {

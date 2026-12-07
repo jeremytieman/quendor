@@ -18,9 +18,12 @@ class SessionStore(private val dir: File) {
         val fixed: Boolean,
     )
 
-    fun write(blob: ByteArray, left: String, right: String, text: String, fixed: Boolean) {
+    /** False leaves the previous files in place. */
+    fun write(blob: ByteArray, left: String, right: String, text: String, fixed: Boolean): Boolean {
         dir.mkdirs()
-        writeAtomic(File(dir, SESSION), blob)
+        if (!writeAtomic(File(dir, SESSION), blob)) {
+            return false
+        }
         val screen = buildString {
             append("QSCR1\n")
             append(oneLine(left)).append('\n')
@@ -28,7 +31,7 @@ class SessionStore(private val dir: File) {
             append(if (fixed) '1' else '0').append('\n')
             append(text)
         }
-        writeAtomic(File(dir, SCREEN), screen.toByteArray(Charsets.UTF_8))
+        return writeAtomic(File(dir, SCREEN), screen.toByteArray(Charsets.UTF_8))
     }
 
     fun readSession(): ByteArray? {
@@ -80,8 +83,8 @@ class SessionStore(private val dir: File) {
 
     private fun oneLine(value: String): String = value.replace('\n', ' ').replace('\r', ' ')
 
-    private fun writeAtomic(dest: File, bytes: ByteArray) {
-        val parent = dest.parentFile ?: return
+    private fun writeAtomic(dest: File, bytes: ByteArray): Boolean {
+        val parent = dest.parentFile ?: return false
         parent.mkdirs()
         val tmp = File(parent, dest.name + ".tmp")
         tmp.writeBytes(bytes)
@@ -97,9 +100,10 @@ class SessionStore(private val dir: File) {
                 Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (_: Exception) {
-            dest.writeBytes(bytes)
             tmp.delete()
+            return false
         }
+        return true
     }
 
     companion object {

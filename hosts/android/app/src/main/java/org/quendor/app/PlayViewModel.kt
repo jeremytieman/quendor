@@ -127,7 +127,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val version = bytes[0].toInt() and 0xFF
-        if (version !in 1..3) {
+        if (!QuendorEngine.storyVersionAccepted(version)) {
             val message = if (version in 4..8) {
                 text(R.string.story_version, version)
             } else {
@@ -236,9 +236,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         screenLeft = turn.left
         screenRight = turn.right
         screenFixed = turn.fixed
-        if (turn.blob != null) {
+        val sessionOk = turn.blob == null ||
             store.write(turn.blob, turn.left, turn.right, edit.text, turn.fixed)
-        }
         main.post {
             transcript.value = edit
             statusLeft.value = turn.left
@@ -246,13 +245,15 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             fixedPitch.value = turn.fixed
             hasStory.value = true
             inputEnabled.value = turn.input
-            banner.value = null
+            banner.value = if (sessionOk) null else "Could not write the session."
         }
     }
 
     private fun writeScreen() {
         val blob = engine.exportSession() ?: return
-        store.write(blob, screenLeft, screenRight, log.text(), screenFixed)
+        if (!store.write(blob, screenLeft, screenRight, log.text(), screenFixed)) {
+            main.post { banner.value = "Could not write the session." }
+        }
     }
 
     private fun text(id: Int, vararg args: Any): String {

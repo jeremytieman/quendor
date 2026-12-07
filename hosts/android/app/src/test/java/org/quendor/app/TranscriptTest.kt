@@ -28,6 +28,12 @@ class TranscriptTest {
     }
 
     @Test
+    fun diagnosticChunkStartsOnItsOwnLine() {
+        assertEquals("\n[restore: bad]\n", Transcript.outputChunk("", "restore: bad", ""))
+        assertEquals("Hi\n[restore: bad]\n", Transcript.outputChunk("Hi", "restore: bad", ""))
+    }
+
+    @Test
     fun outputKeepsStoryNewlinesAndBracketsDiagnostics() {
         val text = Transcript.appendOutput(
             ">",

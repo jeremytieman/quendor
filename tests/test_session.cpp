@@ -1,6 +1,7 @@
 #include "fixture_v3.hpp"
 
 #include "quendor/host_port.hpp"
+#include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
 #include <cstdio>
@@ -104,8 +105,6 @@ void test_display_caps() {
   expect(plain.memory().read8(0x01) == 0x02, "unset caps do not rewrite flags");
 }
 
-}  // namespace
-
 void test_fixed_pitch_accessor() {
   quendor::StringHost host;
   quendor::Vm vm(host);
@@ -116,9 +115,20 @@ void test_fixed_pitch_accessor() {
   expect(vm.fixed_pitch(), "flags 2 bit 1 selects fixed pitch");
 }
 
+void test_story_version_accepted() {
+  expect(quendor::story_version_accepted(1) && quendor::story_version_accepted(3),
+         "versions 1 and 3 are in the V3 pause");
+  expect(!quendor::story_version_accepted(0) && !quendor::story_version_accepted(4) &&
+             !quendor::story_version_accepted(8),
+         "version 0 and V4+ are outside the V3 pause");
+}
+
+}  // namespace
+
 int run_session_tests() {
   test_session_roundtrip();
   test_display_caps();
   test_fixed_pitch_accessor();
+  test_story_version_accepted();
   return g_fail;
 }
