@@ -68,3 +68,11 @@ Aligns with plan **P0–P3**:
 - Plan: [`../plan/01-implementation-plan.md`](../plan/01-implementation-plan.md) §3
 - Specs: [`../spec/`](../spec/)
 - License: [`../../LICENSE`](../../LICENSE)
+
+## Outcome
+
+| Field | Value |
+| --- | --- |
+| **Date** | 2026-12-07 (PT) |
+
+The owner gave the Linux V3 gate on this date: the green light to begin the Android text MVP. He finished *Enchanter* on the Linux host. His only remaining issue was word wrap, fixed in `651325d` (the same patch is `3390887` on `master`). He confirmed: “Word wrap works great.”
