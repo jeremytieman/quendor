@@ -34,12 +34,16 @@ struct DictionaryHeader {
 struct ParseToken {
   Address dict_addr = 0;
   Byte length = 0;
-  Byte text_pos = 0;  // offset into text chars (V1–4: from byte 1)
+  /// Byte offset of the word in the text buffer (not an index into `text`).
+  /// V1–4: first character is at buffer byte 1. V5+: first character is at byte 2.
+  Byte text_pos = 0;
 };
 
-/// Split + encode + lookup. `text` is already lower-case characters (no max-length byte).
+/// Split + encode + lookup. `text` is the character bytes only (no length prefix).
+/// `text_origin` is the buffer index of `text[0]` (1 in V1–4, 2 in V5+).
 [[nodiscard]] std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hdr,
-                                                      Address dict_addr, const std::string& text);
+                                                      Address dict_addr, const std::string& text,
+                                                      int text_origin);
 
 /// Write parse buffer per 03b §11.1.4 / §11.1.6.
 /// If `preserve_unknown` (tokenise flag): unrecognised words do not overwrite slots.

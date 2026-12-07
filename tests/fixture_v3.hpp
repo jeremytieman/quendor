@@ -30,6 +30,13 @@ namespace quendor::test {
 /// Like make_tokenise_v3 but tokenise flag=1; parse slot for unknown word pre-seeded.
 [[nodiscard]] std::vector<Byte> make_tokenise_flag_v3();
 
+/// V5 sread into the V5 text buffer (count at byte 1, chars at byte 2).
+[[nodiscard]] std::vector<Byte> make_sread_v5();
+
+/// V5 tokenise of a pre-filled buffer. Byte 0 is 120 ('x') so a position of 0
+/// would echo that byte. First word's position must be 2.
+[[nodiscard]] std::vector<Byte> make_tokenise_v5();
+
 /// V3: save (branch success over quit), print "S", quit. Exercises Quetzal write.
 [[nodiscard]] std::vector<Byte> make_save_v3();
 

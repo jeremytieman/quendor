@@ -91,7 +91,7 @@ Address dictionary_lookup(const Memory& mem, const DictionaryHeader& dict,
 }
 
 std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hdr, Address dict_addr,
-                                        const std::string& text) {
+                                        const std::string& text, int text_origin) {
   const DictionaryHeader dict = read_dictionary_header(mem, dict_addr);
   std::vector<ParseToken> out;
 
@@ -105,7 +105,7 @@ std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hd
     }
     if (is_separator(mem, dict, ch)) {
       ParseToken tok;
-      tok.text_pos = static_cast<Byte>(i);
+      tok.text_pos = static_cast<Byte>(text_origin + i);
       tok.length = 1;
       const std::string word(1, static_cast<char>(ch));
       int nw = 0;
@@ -124,7 +124,7 @@ std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hd
       ++i;
     }
     ParseToken tok;
-    tok.text_pos = static_cast<Byte>(start);
+    tok.text_pos = static_cast<Byte>(text_origin + start);
     tok.length = static_cast<Byte>(i - start);
     const std::string word = text.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(tok.length));
     int nw = 0;
