@@ -409,4 +409,123 @@ std::vector<Byte> make_restore_v3() {
   return m;
 }
 
+void emit_random_large(std::vector<Byte>& m, Address& pc, Word operand, Byte store_var) {
+  write8(m, pc++, 0xE7);
+  write8(m, pc++, 0x3F);  // one large constant
+  write16(m, pc, operand);
+  pc += 2;
+  write8(m, pc++, store_var);
+}
+
+void emit_random_var(std::vector<Byte>& m, Address& pc, Byte var, Byte store_var) {
+  write8(m, pc++, 0xE7);
+  write8(m, pc++, 0xBF);  // one variable
+  write8(m, pc++, var);
+  write8(m, pc++, store_var);
+}
+
+std::vector<Byte> make_random_seq_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  emit_random_large(m, pc, static_cast<Word>(static_cast<std::int16_t>(-4)), 16);  // G00
+  for (int i = 0; i < 5; ++i) {
+    emit_random_large(m, pc, 4, static_cast<Byte>(17 + i));  // G01..G05
+  }
+  emit_random_large(m, pc, 0, 22);       // G06 = random 0
+  emit_random_large(m, pc, 7, 23);       // G07
+  emit_random_large(m, pc, 7, 24);       // G08
+  emit_random_large(m, pc, 0x8000, 25);  // G09 = random -32768
+  emit_random_large(m, pc, 5, 26);       // G10
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_random_draws_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  for (int i = 0; i < 8; ++i) {
+    emit_random_large(m, pc, 4, static_cast<Byte>(16 + i));
+  }
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_random_hist_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  // Predictable PRNG seed |S|=5000 (>= 1000, so not the 1..S cycle).
+  emit_random_large(m, pc, static_cast<Word>(static_cast<std::int16_t>(-5000)), 31);  // G15
+
+  const Address loop = pc;
+  // random G01 -> G02
+  emit_random_var(m, pc, 17, 18);
+  // sub G02, #1 -> G02
+  write8(m, pc++, 0xD5);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, 18);
+  write8(m, pc++, 1);
+  write8(m, pc++, 18);
+  // loadw $0100, G02 -> G04
+  write8(m, pc++, 0xCF);
+  write8(m, pc++, 0x2F);
+  write16(m, pc, 0x0100);
+  pc += 2;
+  write8(m, pc++, 18);
+  write8(m, pc++, 20);
+  // add G04, #1 -> G04
+  write8(m, pc++, 0xD4);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, 20);
+  write8(m, pc++, 1);
+  write8(m, pc++, 20);
+  // storew $0100, G02, G04
+  write8(m, pc++, 0xE1);
+  write8(m, pc++, 0x2B);
+  write16(m, pc, 0x0100);
+  pc += 2;
+  write8(m, pc++, 18);
+  write8(m, pc++, 20);
+  // dec_chk G00, #0 ?loop (branch when the new value is not < 0)
+  write8(m, pc++, 0xC4);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, 16);
+  write8(m, pc++, 0);
+  const Address branch_at = pc;
+  write8(m, pc++, 0);
+  write8(m, pc++, 0);
+  const Address next_pc = pc;
+  const int offset = static_cast<int>(loop) - static_cast<int>(next_pc) + 2;
+  const int enc = offset & 0x3FFF;
+  write8(m, branch_at, static_cast<Byte>((enc >> 8) & 0x3F));
+  write8(m, branch_at + 1, static_cast<Byte>(enc & 0xFF));
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_random_restore_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  emit_random_large(m, pc, static_cast<Word>(static_cast<std::int16_t>(-6)), 16);
+  emit_random_large(m, pc, 6, 17);  // G01 = 1
+  // restore; branch on true over the failure path
+  write8(m, pc++, 0xB6);
+  const Address branch_at = pc;
+  write8(m, pc++, 0);
+  write8(m, pc++, 0);
+  const Address fail_at = pc;
+  emit_random_large(m, pc, 6, 18);  // G02 continues the sequence
+  write8(m, pc++, 0xBA);
+  const Address success_at = pc;
+  write8(m, pc++, 0xBA);
+  const int offset = static_cast<int>(success_at - fail_at) + 2;
+  const int enc = offset & 0x3FFF;
+  write8(m, branch_at, static_cast<Byte>(0x80 | ((enc >> 8) & 0x3F)));
+  write8(m, branch_at + 1, static_cast<Byte>(enc & 0xFF));
+  finalize(m);
+  return m;
+}
+
 }  // namespace quendor::test

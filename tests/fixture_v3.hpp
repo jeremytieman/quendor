@@ -49,4 +49,18 @@ namespace quendor::test {
 /// is at 0x04C1.
 [[nodiscard]] std::vector<Byte> make_restore_v3();
 
+/// random -4, then five `random 4` into G01..G05, random 0, two `random 7`,
+/// random 0x8000, then `random 5` into G10.
+[[nodiscard]] std::vector<Byte> make_random_seq_v3();
+
+/// Eight `random 4` results stored in G00..G07. No internal seed.
+[[nodiscard]] std::vector<Byte> make_random_draws_v3();
+
+/// Seeds with random -5000, then counts `random G01` into a word histogram
+/// at $0100. G00 is the dec_chk counter (samples-1). G01 is the range.
+[[nodiscard]] std::vector<Byte> make_random_hist_v3();
+
+/// random -6; random 6 -> G01; failed restore falls through; random 6 -> G02.
+[[nodiscard]] std::vector<Byte> make_random_restore_v3();
+
 }  // namespace quendor::test
