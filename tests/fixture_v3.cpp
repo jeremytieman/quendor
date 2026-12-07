@@ -528,4 +528,101 @@ std::vector<Byte> make_random_restore_v3() {
   return m;
 }
 
+// Branch-on-true (1-byte offset 9) skips "store 0; jump" onto "store 1".
+void emit_flag_from_branch(std::vector<Byte>& m, Address& pc, Byte result_var) {
+  write8(m, pc++, 0xC9);  // on true, short offset 9
+  // store result, #0
+  write8(m, pc++, 0xCD);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, result_var);
+  write8(m, pc++, 0);
+  // jump over the store-1 (offset 6: next_pc + 6 - 2 = next_pc + 4)
+  write8(m, pc++, 0x8C);
+  write16(m, pc, 6);
+  pc += 2;
+  write8(m, pc++, 0xCD);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, result_var);
+  write8(m, pc++, 1);
+}
+
+std::vector<Byte> make_signed_ops_v3() {
+  auto m = make_v3_shell();
+  write16(m, kGlobals + 10 * 2, 0xFFFF);  // G10 = -1
+  write16(m, kGlobals + 11 * 2, 0);
+  write16(m, kGlobals + 12 * 2, 0x8000);  // G12 = -32768
+  write16(m, kGlobals + 13 * 2, 0x7FFF);
+  write16(m, kGlobals + 5 * 2, 0x7FFF);  // G05
+  write16(m, kGlobals + 6 * 2, 0);       // G06
+
+  Address pc = kCode;
+  // jl G10, G11  (-1 < 0)
+  write8(m, pc++, 0x62);
+  write8(m, pc++, 0x1A);
+  write8(m, pc++, 0x1B);
+  emit_flag_from_branch(m, pc, 16);  // G00
+
+  // jg G12, G13  (-32768 > 32767) — false
+  write8(m, pc++, 0x63);
+  write8(m, pc++, 0x1C);
+  write8(m, pc++, 0x1D);
+  emit_flag_from_branch(m, pc, 17);  // G01
+
+  // inc_chk G05, #0  — 32767+1 = -32768, not > 0
+  write8(m, pc++, 0xC5);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, 21);
+  write8(m, pc++, 0);
+  emit_flag_from_branch(m, pc, 18);  // G02
+
+  // dec_chk G06, #0  — 0-1 = -1 < 0
+  write8(m, pc++, 0xC4);
+  write8(m, pc++, 0x9F);
+  write8(m, pc++, 22);
+  write8(m, pc++, 0);
+  emit_flag_from_branch(m, pc, 19);  // G03
+
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_call_locals_v3() {
+  auto m = make_v3_shell();
+  constexpr Address kRoutine = kCode + 0x30;
+  const Word packed = static_cast<Word>(kRoutine / 2);
+
+  Address pc = kCode;
+  // call 0 -> G00
+  write8(m, pc++, 0xE0);
+  write8(m, pc++, 0x3F);
+  write16(m, pc, 0);
+  pc += 2;
+  write8(m, pc++, 16);
+  // call routine -> G01
+  write8(m, pc++, 0xE0);
+  write8(m, pc++, 0x3F);
+  write16(m, pc, packed);
+  pc += 2;
+  write8(m, pc++, 17);
+  // call routine, #7 -> G02
+  write8(m, pc++, 0xE0);
+  write8(m, pc++, 0x1F);  // large, small
+  write16(m, pc, packed);
+  pc += 2;
+  write8(m, pc++, 7);
+  write8(m, pc++, 18);
+  write8(m, pc++, 0xBA);
+
+  Address r = kRoutine;
+  write8(m, r++, 1);
+  write16(m, r, 0x0042);
+  r += 2;
+  // ret local 0 (variable 1)
+  write8(m, r++, 0xAB);
+  write8(m, r++, 0x01);
+  finalize(m);
+  return m;
+}
+
 }  // namespace quendor::test
