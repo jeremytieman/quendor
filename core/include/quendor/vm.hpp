@@ -104,6 +104,8 @@ class Vm {
   void reload_dynamic_from_story();
   void do_save(const Instruction& insn);
   void do_restore(const Instruction& insn);
+  /// V3: branch false. V4+: store 0. Does not stop the machine.
+  void restore_soft_fail(const Instruction& insn, const std::string& why);
   void apply_branch_bytes(Address branch_pc, bool condition);
 };
 

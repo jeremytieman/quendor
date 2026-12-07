@@ -52,6 +52,9 @@ class HostPort {
   }
 
   virtual void fatal(const std::string& message) { (void)message; }
+
+  /// Non-fatal note (failed restore, and similar). Default discards.
+  virtual void diagnostic(const std::string& message) { (void)message; }
 };
 
 /// Collects printed text into a string (tests / headless).
@@ -68,6 +71,7 @@ class StringHost final : public HostPort {
   std::vector<std::uint8_t> save_slot;
   bool save_ok = true;
   bool restore_ok = true;
+  std::string diagnostics;
 
   void print_char(std::uint16_t zscii) override {
     if (zscii == 13) {
@@ -130,6 +134,13 @@ class StringHost final : public HostPort {
     buffer += "\n[fatal] ";
     buffer += message;
     buffer.push_back('\n');
+  }
+
+  void diagnostic(const std::string& message) override {
+    if (!diagnostics.empty()) {
+      diagnostics.push_back('\n');
+    }
+    diagnostics += message;
   }
 };
 

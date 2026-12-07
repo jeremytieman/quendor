@@ -43,13 +43,27 @@ struct QuetzalDecodeResult {
 
 [[nodiscard]] QuetzalDecodeResult decode_quetzal(const std::vector<Byte>& data);
 
-/// Apply CMem/UMem into dynamic memory (0 .. dyn_len). For CMem, `original`
-/// must be the pristine story dynamic image.
+/// Decode CMem/UMem into `out` (exactly `dyn_len` bytes). Does not touch Memory.
+/// For CMem, `original` is the pristine story dynamic image. A short CMem
+/// (trailing XOR zeros omitted) leaves the rest equal to `original`.
+[[nodiscard]] bool decode_quetzal_dynamic(const QuetzalSave& save, const Byte* original,
+                                         Address dyn_len, std::vector<Byte>& out,
+                                         std::string* error_out);
+
+/// Decode Stks into call frames and the evaluation stack. Does not touch Stack.
+/// Non-V6: the oldest frame is Quetzal's dummy (evaluation stack only).
+[[nodiscard]] bool decode_quetzal_stacks(const std::vector<Byte>& stks_data, ZVersion version,
+                                        std::vector<CallFrame>& frames, std::vector<Word>& eval,
+                                        std::string* error_out);
+
+/// Apply CMem/UMem into dynamic memory (0 .. dyn_len). Writes only after the
+/// chunk decodes fully. For CMem, `original` must be the pristine story image.
 [[nodiscard]] bool apply_quetzal_memory(Memory& mem, const QuetzalSave& save,
                                         const Byte* original, Address dyn_len,
                                         std::string* error_out);
 
 /// Apply Stks into Stack. Non-V6: first frame is Quetzal dummy (eval only).
+/// Replaces stack state only after the chunk decodes fully.
 [[nodiscard]] bool apply_quetzal_stacks(Stack& stack, const std::vector<Byte>& stks_data,
                                         ZVersion version, std::string* error_out);
 

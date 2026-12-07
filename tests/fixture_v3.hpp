@@ -37,4 +37,9 @@ namespace quendor::test {
 /// Main: call routine; on return quit. Routine: save; rtrue.
 [[nodiscard]] std::vector<Byte> make_save_in_call_v3();
 
+/// V3: restore, branch to print "Y" on success, else print "N", quit.
+/// The branch byte (IFhd resume PC for a successful restore into this story)
+/// is at 0x04C1.
+[[nodiscard]] std::vector<Byte> make_restore_v3();
+
 }  // namespace quendor::test

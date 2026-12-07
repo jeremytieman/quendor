@@ -10,9 +10,12 @@
 #include "quendor/text.hpp"
 #include "quendor/vm.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -473,6 +476,414 @@ void test_vm_save_opcode_prints() {
   expect(!host.save_slot.empty(), "save_v3 wrote slot");
 }
 
+std::uint32_t read_be32_local(const quendor::Byte* p) {
+  return (static_cast<std::uint32_t>(p[0]) << 24) | (static_cast<std::uint32_t>(p[1]) << 16) |
+         (static_cast<std::uint32_t>(p[2]) << 8) | static_cast<std::uint32_t>(p[3]);
+}
+
+struct RawChunk {
+  char id[4];
+  std::vector<quendor::Byte> data;
+};
+
+bool split_ifzs(const std::vector<quendor::Byte>& file, std::vector<RawChunk>& chunks) {
+  chunks.clear();
+  if (file.size() < 12 || std::memcmp(file.data(), "FORM", 4) != 0) {
+    return false;
+  }
+  const auto form_len = read_be32_local(file.data() + 4);
+  if (static_cast<std::size_t>(form_len) > file.size() - 8) {
+    return false;
+  }
+  if (std::memcmp(file.data() + 8, "IFZS", 4) != 0) {
+    return false;
+  }
+  std::size_t off = 12;
+  const std::size_t end = 8 + static_cast<std::size_t>(form_len);
+  while (off + 8 <= end) {
+    RawChunk c;
+    std::memcpy(c.id, file.data() + off, 4);
+    const auto clen = read_be32_local(file.data() + off + 4);
+    off += 8;
+    if (static_cast<std::size_t>(clen) > end - off) {
+      return false;
+    }
+    c.data.assign(file.data() + off, file.data() + off + clen);
+    chunks.push_back(c);
+    off += static_cast<std::size_t>(clen);
+    if ((clen & 1u) != 0 && off < end) {
+      ++off;
+    }
+  }
+  return true;
+}
+
+void append_be32_local(std::vector<quendor::Byte>& out, std::uint32_t v) {
+  out.push_back(static_cast<quendor::Byte>((v >> 24) & 0xFF));
+  out.push_back(static_cast<quendor::Byte>((v >> 16) & 0xFF));
+  out.push_back(static_cast<quendor::Byte>((v >> 8) & 0xFF));
+  out.push_back(static_cast<quendor::Byte>(v & 0xFF));
+}
+
+std::vector<quendor::Byte> write_ifzs(const std::vector<RawChunk>& chunks) {
+  std::vector<quendor::Byte> body;
+  body.push_back('I');
+  body.push_back('F');
+  body.push_back('Z');
+  body.push_back('S');
+  for (const RawChunk& c : chunks) {
+    body.insert(body.end(), c.id, c.id + 4);
+    append_be32_local(body, static_cast<std::uint32_t>(c.data.size()));
+    body.insert(body.end(), c.data.begin(), c.data.end());
+    if ((c.data.size() & 1u) != 0) {
+      body.push_back(0);
+    }
+  }
+  std::vector<quendor::Byte> file;
+  file.push_back('F');
+  file.push_back('O');
+  file.push_back('R');
+  file.push_back('M');
+  append_be32_local(file, static_cast<std::uint32_t>(body.size()));
+  file.insert(file.end(), body.begin(), body.end());
+  return file;
+}
+
+void test_cmem_runs_and_trailing_zeros() {
+  {
+    const quendor::Byte dyn[4] = {1, 2, 0, 3};
+    const quendor::Byte orig[4] = {0, 0, 0, 0};
+    const auto enc = quendor::encode_cmem(dyn, orig, 4);
+    // A run of one zero encodes as 0,0. The old tail-strip treated that
+    // count byte as a new run marker and left a lone 0.
+    expect(enc.size() == 5 && enc[0] == 1 && enc[1] == 2 && enc[2] == 0 && enc[3] == 0 &&
+               enc[4] == 3,
+           "cmem keeps a one-byte zero run and its count");
+    quendor::QuetzalSave save;
+    save.used_cmem = true;
+    save.mem_chunk = enc;
+    std::vector<quendor::Byte> out;
+    std::string err;
+    expect(quendor::decode_quetzal_dynamic(save, orig, 4, out, &err), "decode 1,2,0,3");
+    expect(out.size() == 4 && out[0] == 1 && out[1] == 2 && out[2] == 0 && out[3] == 3,
+           "round-trip 1,2,0,3");
+  }
+  {
+    std::vector<quendor::Byte> dyn(400, 0);
+    std::vector<quendor::Byte> orig(400, 0);
+    dyn[0] = 1;
+    const auto enc = quendor::encode_cmem(dyn.data(), orig.data(), 400);
+    expect(enc.size() == 1 && enc[0] == 1, "long trailing zero run omitted");
+    quendor::QuetzalSave save;
+    save.used_cmem = true;
+    save.mem_chunk = enc;
+    std::vector<quendor::Byte> out;
+    std::string err;
+    expect(quendor::decode_quetzal_dynamic(save, orig.data(), 400, out, &err),
+           "decode omitted trailing zeros");
+    expect(out == dyn, "trailing zero run round-trips");
+  }
+  {
+    std::vector<quendor::Byte> dyn(300, 0);
+    std::vector<quendor::Byte> orig(300, 0);
+    dyn[0] = 9;
+    dyn[299] = 8;  // 298 zeros in between: 256 + 42
+    const auto enc = quendor::encode_cmem(dyn.data(), orig.data(), 300);
+    expect(enc.size() == 6 && enc[0] == 9 && enc[1] == 0 && enc[2] == 255 && enc[3] == 0 &&
+               enc[4] == 41 && enc[5] == 8,
+           "zero run longer than 256 splits");
+    quendor::QuetzalSave save;
+    save.used_cmem = true;
+    save.mem_chunk = enc;
+    std::vector<quendor::Byte> out;
+    std::string err;
+    expect(quendor::decode_quetzal_dynamic(save, orig.data(), 300, out, &err), "decode run >256");
+    expect(out == dyn, "run >256 round-trips");
+  }
+  {
+    quendor::QuetzalSave save;
+    save.used_cmem = true;
+    save.mem_chunk = {0x00};
+    const quendor::Byte orig[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    std::vector<quendor::Byte> out(4, 9);
+    std::string err;
+    expect(!quendor::decode_quetzal_dynamic(save, orig, 8, out, &err), "lone zero run rejected");
+    expect(err.find("incomplete") != std::string::npos, "incomplete zero-run error");
+    expect(out.empty(), "rejected CMem does not return a buffer");
+  }
+}
+
+void test_quetzal_roundtrip_pad_and_corrupt() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_hello_v3(), &err), "roundtrip story load");
+  const auto dyn_len = vm.header().static_memory;
+  expect(dyn_len > 0x200, "dynamic covers the patterns");
+  if (dyn_len <= 0x200) {
+    return;
+  }
+
+  auto xor_at = [&](quendor::Address a, quendor::Byte bits) {
+    vm.memory().write8(a, static_cast<quendor::Byte>(vm.memory().read8(a) ^ bits));
+  };
+  // 300 unchanged bytes between two changes, then the one-zero regression
+  // pattern. Bytes after that are a long trailing XOR zero run.
+  xor_at(0x40, 1);
+  xor_at(0x40 + 301, 2);
+  xor_at(0x180, 0x01);
+  xor_at(0x181, 0x02);
+  xor_at(0x183, 0x03);
+
+  vm.stack().push_eval(0x55);
+  quendor::CallFrame frame;
+  frame.num_locals = 2;
+  frame.locals[0] = 0x1111;
+  frame.locals[1] = 0x2222;
+  frame.return_pc = 0x04C0;
+  frame.arg_count = 1;
+  frame.store_var = 16;
+  vm.stack().push_frame(frame);
+  vm.stack().push_eval(0x3333);
+
+  std::vector<quendor::Byte> expect_dyn(vm.memory().data(), vm.memory().data() + dyn_len);
+  const auto expect_frames = vm.stack().frames();
+  const auto expect_eval = vm.stack().eval_stack();
+
+  quendor::QuetzalEncodeInput in;
+  in.header = &vm.header();
+  in.mem = &vm.memory();
+  in.original_dynamic = vm.original_image().data();
+  in.original_dynamic_len = static_cast<quendor::Address>(vm.original_image().size());
+  in.stack = &vm.stack();
+  in.resume_pc = 0x04C1;
+  const auto blob = quendor::encode_quetzal(in);
+  const auto dec = quendor::decode_quetzal(blob);
+  expect(dec.ok, "pattern save decodes");
+
+  vm.stack().reset();
+  for (quendor::Address a = 0; a < dyn_len; ++a) {
+    vm.memory().write8(a, 0x5A);
+  }
+  expect(quendor::apply_quetzal_memory(vm.memory(), dec.save, vm.original_image().data(), dyn_len,
+                                       &err),
+         "apply pattern memory");
+  expect(quendor::apply_quetzal_stacks(vm.stack(), dec.save.stks_chunk, vm.header().version, &err),
+         "apply pattern stacks");
+  bool mem_ok = true;
+  for (quendor::Address a = 0; a < dyn_len; ++a) {
+    if (vm.memory().read8(a) != expect_dyn[a]) {
+      mem_ok = false;
+      std::fprintf(stderr, "  dyn mismatch at $%04x got $%02x want $%02x\n",
+                   static_cast<unsigned>(a), vm.memory().read8(a), expect_dyn[a]);
+      break;
+    }
+  }
+  expect(mem_ok, "dynamic memory round-trips");
+  expect(vm.stack().frame_count() == expect_frames.size(), "stack frame count round-trips");
+  expect(vm.stack().eval_stack() == expect_eval, "eval stack round-trips");
+  if (vm.stack().has_frame()) {
+    expect(vm.stack().current().locals[0] == 0x1111, "local 0 round-trips");
+    expect(vm.stack().current().return_pc == 0x04C0, "return pc round-trips");
+  }
+
+  // Odd-length CMem: a single changed byte, pad poisoned, unknown chunk ignored.
+  quendor::StringHost host2;
+  quendor::Vm vm2(host2);
+  expect(vm2.load(quendor::test::make_hello_v3(), &err), "odd-cmem load");
+  const auto dyn2 = vm2.header().static_memory;
+  const quendor::Byte flipped =
+      static_cast<quendor::Byte>(vm2.memory().read8(0x100) ^ 0x5A);
+  vm2.memory().write8(0x100, flipped);
+  std::vector<quendor::Byte> expect2(vm2.memory().data(), vm2.memory().data() + dyn2);
+  quendor::QuetzalEncodeInput in2;
+  in2.header = &vm2.header();
+  in2.mem = &vm2.memory();
+  in2.original_dynamic = vm2.original_image().data();
+  in2.original_dynamic_len = static_cast<quendor::Address>(vm2.original_image().size());
+  in2.stack = &vm2.stack();
+  in2.resume_pc = 0x04C1;
+  std::vector<RawChunk> chunks;
+  expect(split_ifzs(quendor::encode_quetzal(in2), chunks), "split one-byte save");
+  bool saw_odd = false;
+  for (const RawChunk& c : chunks) {
+    if (std::memcmp(c.id, "CMem", 4) == 0) {
+      saw_odd = (c.data.size() & 1u) != 0;
+      // 256 unchanged bytes, then the single XOR at $100. Trailing zeros omitted.
+      expect(c.data.size() == 3 && c.data[0] == 0 && c.data[1] == 255 && c.data[2] == 0x5A,
+             "odd CMem is a 256-zero run plus the changed byte");
+    }
+  }
+  expect(saw_odd, "CMem chunk length is odd");
+  RawChunk anno{};
+  anno.id[0] = 'A';
+  anno.id[1] = 'N';
+  anno.id[2] = 'N';
+  anno.id[3] = 'O';
+  anno.data = {1, 2, 3, 4, 5};
+  chunks.insert(chunks.begin(), anno);
+  auto odd_file = write_ifzs(chunks);
+  const auto form_len = read_be32_local(odd_file.data() + 4);
+  expect(odd_file.size() == 8u + form_len, "FORM length counts pads");
+  {
+    std::size_t off = 12;
+    const std::size_t end = 8 + static_cast<std::size_t>(form_len);
+    while (off + 8 <= end) {
+      const bool cmem = std::memcmp(odd_file.data() + off, "CMem", 4) == 0;
+      const auto clen = read_be32_local(odd_file.data() + off + 4);
+      off += 8;
+      if (cmem && (clen & 1u) != 0) {
+        expect(off + static_cast<std::size_t>(clen) < odd_file.size(), "odd CMem has a pad byte");
+        odd_file[off + static_cast<std::size_t>(clen)] = 0xA5;
+      }
+      off += static_cast<std::size_t>(clen);
+      if ((clen & 1u) != 0 && off < end) {
+        ++off;
+      }
+    }
+  }
+  const auto dec_odd = quendor::decode_quetzal(odd_file);
+  expect(dec_odd.ok, "odd CMem with poisoned pad decodes");
+  if (dec_odd.ok) {
+    expect(dec_odd.save.mem_chunk.size() == 3 && dec_odd.save.mem_chunk[2] == 0x5A,
+           "pad byte is not CMem payload");
+    for (quendor::Address a = 0; a < dyn2; ++a) {
+      vm2.memory().write8(a, 0);
+    }
+    expect(quendor::apply_quetzal_memory(vm2.memory(), dec_odd.save, vm2.original_image().data(),
+                                         dyn2, &err),
+           "apply odd CMem");
+    bool odd_ok = true;
+    for (quendor::Address a = 0; a < dyn2; ++a) {
+      if (vm2.memory().read8(a) != expect2[a]) {
+        odd_ok = false;
+        break;
+      }
+    }
+    expect(odd_ok, "odd CMem round-trips with pad ignored");
+  }
+
+  auto run_bad = [](const std::vector<quendor::Byte>& save, const char* label) {
+    quendor::StringHost h;
+    h.save_slot = save;
+    quendor::Vm v(h);
+    std::string e;
+    if (!v.load(quendor::test::make_restore_v3(), &e)) {
+      expect(false, label);
+      return;
+    }
+    v.memory().write8(0x100, 0xAB);
+    const auto frames_before = v.stack().frame_count();
+    const auto st = v.run(2000);
+    const bool ok = st == quendor::RunState::StoppedQuit && h.buffer == "N" &&
+                    h.buffer.find("[fatal]") == std::string::npos &&
+                    v.memory().read8(0x100) == 0xAB && v.stack().frame_count() == frames_before &&
+                    h.diagnostics.find("restore:") != std::string::npos;
+    expect(ok, label);
+    if (!ok) {
+      std::fprintf(stderr, "  %s buffer=[%s] diag=[%s] state=%d err=[%s]\n", label, h.buffer.c_str(),
+                   h.diagnostics.c_str(), static_cast<int>(st), v.last_error().c_str());
+    }
+  };
+
+  quendor::StringHost host3;
+  quendor::Vm vm3(host3);
+  expect(vm3.load(quendor::test::make_restore_v3(), &err), "corrupt-base load");
+  vm3.memory().write8(0x100, static_cast<quendor::Byte>(vm3.memory().read8(0x100) ^ 0x11));
+  quendor::QuetzalEncodeInput in3;
+  in3.header = &vm3.header();
+  in3.mem = &vm3.memory();
+  in3.original_dynamic = vm3.original_image().data();
+  in3.original_dynamic_len = static_cast<quendor::Address>(vm3.original_image().size());
+  in3.stack = &vm3.stack();
+  in3.resume_pc = 0x04C1;
+  const auto base = quendor::encode_quetzal(in3);
+  std::vector<RawChunk> base_chunks;
+  expect(split_ifzs(base, base_chunks), "split restore-story save");
+
+  {
+    auto cut = base;
+    std::size_t off = 12;
+    const auto flen = read_be32_local(cut.data() + 4);
+    const std::size_t end = 8 + static_cast<std::size_t>(flen);
+    while (off + 8 <= end && off + 8 <= cut.size()) {
+      const bool cmem = std::memcmp(cut.data() + off, "CMem", 4) == 0;
+      const auto clen = read_be32_local(cut.data() + off + 4);
+      off += 8;
+      if (cmem && clen > 0) {
+        cut.resize(off);  // drop the payload; declared length no longer fits
+        break;
+      }
+      if (static_cast<std::size_t>(clen) > cut.size() - off) {
+        break;
+      }
+      off += static_cast<std::size_t>(clen);
+      if ((clen & 1u) != 0 && off < cut.size()) {
+        ++off;
+      }
+    }
+    run_bad(cut, "truncated CMem fails soft");
+  }
+  {
+    auto bad = base_chunks;
+    for (RawChunk& c : bad) {
+      if (std::memcmp(c.id, "CMem", 4) == 0) {
+        c.data = {0x00};
+      }
+    }
+    run_bad(write_ifzs(bad), "bad CMem run fails soft");
+  }
+  {
+    auto bad = base_chunks;
+    for (RawChunk& c : bad) {
+      if (std::memcmp(c.id, "IFhd", 4) == 0 && c.data.size() >= 10) {
+        c.data[0] ^= 0xFF;
+        c.data[3] = static_cast<quendor::Byte>(c.data[3] ^ 0x5A);
+        c.data[8] ^= 0xFF;
+      }
+    }
+    run_bad(write_ifzs(bad), "wrong IFhd release/serial/checksum fails soft");
+  }
+  {
+    RawChunk g{};
+    g.id[0] = 'G';
+    g.id[1] = 'A';
+    g.id[2] = 'R';
+    g.id[3] = 'B';
+    g.data = {9, 9, 9, 9, 9};
+    run_bad(write_ifzs({g}), "garbage chunk fails soft");
+  }
+  {
+    std::vector<quendor::Byte> junk(24, 0xFF);
+    run_bad(junk, "garbage file fails soft");
+  }
+
+  {
+    quendor::StringHost hs;
+    quendor::Vm src(hs);
+    expect(src.load(quendor::test::make_restore_v3(), &err), "success restore load");
+    quendor::QuetzalEncodeInput sin;
+    sin.header = &src.header();
+    sin.mem = &src.memory();
+    sin.original_dynamic = src.original_image().data();
+    sin.original_dynamic_len = static_cast<quendor::Address>(src.original_image().size());
+    sin.stack = &src.stack();
+    sin.resume_pc = 0x04C1;
+    quendor::StringHost hd;
+    hd.save_slot = quendor::encode_quetzal(sin);
+    quendor::Vm dst(hd);
+    expect(dst.load(quendor::test::make_restore_v3(), &err), "success restore vm");
+    const auto st = dst.run(2000);
+    expect(st == quendor::RunState::StoppedQuit && hd.buffer == "Y" &&
+               hd.buffer.find("[fatal]") == std::string::npos,
+           "opcode restore resumes and prints Y");
+    if (hd.buffer != "Y") {
+      std::fprintf(stderr, "  buffer=[%s] diag=[%s] err=[%s]\n", hd.buffer.c_str(),
+                   hd.diagnostics.c_str(), dst.last_error().c_str());
+    }
+  }
+}
+
 void test_restart_preserves_flags2() {
   quendor::StringHost host;
   quendor::Vm vm(host);
@@ -508,6 +919,8 @@ int main() {
   test_vm_save_restore_opcodes();
   test_vm_save_opcode_prints();
   test_restart_preserves_flags2();
+  test_cmem_runs_and_trailing_zeros();
+  test_quetzal_roundtrip_pad_and_corrupt();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
