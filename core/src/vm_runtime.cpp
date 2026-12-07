@@ -1,6 +1,7 @@
 #include "quendor/vm.hpp"
 #include "quendor/dictionary.hpp"
 #include "quendor/quetzal.hpp"
+#include "quendor/status.hpp"
 #include "quendor/text.hpp"
 
 #include <algorithm>
@@ -410,12 +411,11 @@ void Vm::update_status_line() {
     const char* ampm = (hours24 < 12) ? "AM" : "PM";
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%d:%02d %s", hours12, minutes, ampm);
-    right = buf;
+    right = format_time_status(buf);
   } else {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%d/%u", static_cast<int>(static_cast<std::int16_t>(g1)),
-                  static_cast<unsigned>(g2));
-    right = buf;
+    const int score = static_cast<int>(static_cast<std::int16_t>(g1));
+    const unsigned moves = static_cast<unsigned>(g2);
+    right = format_score_moves(score, moves);
   }
   host_.draw_status(left, right);
 }

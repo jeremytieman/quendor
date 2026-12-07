@@ -7,6 +7,7 @@
 #include "quendor/objects.hpp"
 #include "quendor/quetzal.hpp"
 #include "quendor/stack.hpp"
+#include "quendor/status.hpp"
 #include "quendor/text.hpp"
 #include "quendor/vm.hpp"
 
@@ -214,8 +215,8 @@ void test_show_status() {
   const auto st = vm.run(1000);
   expect(st == quendor::RunState::StoppedQuit, "status quit");
   expect(host.status_left == "box", "status left short name");
-  expect(host.status_right == "80/733", "status right score/turns");
-  if (host.status_left != "box" || host.status_right != "80/733") {
+  expect(host.status_right == "Score: 80   Moves: 733", "unknown game has no max score");
+  if (host.status_left != "box" || host.status_right != "Score: 80   Moves: 733") {
     std::fprintf(stderr, "  left=[%s] right=[%s]\n", host.status_left.c_str(),
                  host.status_right.c_str());
   }
@@ -1141,6 +1142,40 @@ void test_random_distribution() {
   }
 }
 
+void test_status_labels() {
+  expect(quendor::format_score_moves(0, 18) == "Score: 0   Moves: 18",
+         "score status is Score and Moves with no maximum");
+  expect(quendor::format_time_status("4:05 AM") == "Time: 4:05 AM", "time label keeps the clock");
+
+  quendor::StringHost host;
+  quendor::Vm timed(host);
+  std::string err;
+  expect(timed.load(quendor::test::make_status_v3(), &err), "time-game status load");
+  timed.memory().write8(0x01, 0x02);
+  timed.memory().write16(timed.header().globals + 2, 4);
+  timed.memory().write16(timed.header().globals + 4, 5);
+  timed.update_status_line();
+  expect(host.status_right == "Time: 4:05 AM", "time game status is Time: h:mm AM/PM");
+
+  const std::string full = "Score: 0   Moves: 18";
+  const std::string wide = quendor::compose_status_line("Hall of Mirrors", full, 80);
+  expect(wide.size() == 80, "wide status row is the terminal width");
+  expect(wide.find("Hall of Mirrors") != std::string::npos, "wide row keeps the location");
+  expect(wide.compare(wide.size() - full.size(), full.size(), full) == 0,
+         "wide row keeps the score and moves labels");
+
+  const std::string mid = quendor::compose_status_line("Hall of Mirrors", full, 28);
+  expect(mid.size() == 28, "medium row width");
+  expect(mid.find("...") != std::string::npos, "medium row ellipsizes the location");
+  expect(mid.compare(mid.size() - full.size(), full.size(), full) == 0,
+         "medium row still has the full labels");
+
+  const std::string tiny = quendor::compose_status_line("Hall of Mirrors", full, 9);
+  expect(tiny.size() == 9, "narrow row width");
+  expect(tiny.find("Hall") == std::string::npos, "narrow row drops the location first");
+  expect(tiny == full.substr(full.size() - 9), "narrow row clips labels only from the left");
+}
+
 void test_object_tree_attrs_and_signed() {
   quendor::StringHost host;
   quendor::Vm vm(host);
@@ -1236,6 +1271,7 @@ int main() {
   test_dict_encode_and_lookup();
   test_stream3_memory();
   test_show_status();
+  test_status_labels();
   test_sread_tokenise();
   test_tokenise_opcode();
   test_v5_parse_positions();

@@ -9,6 +9,7 @@ add_library(quendor_core
   src/objects.cpp
   src/stack.cpp
   src/quetzal.cpp
+  src/status.cpp
   src/decode.cpp
   src/vm_runtime.cpp
   src/vm_execute.cpp
