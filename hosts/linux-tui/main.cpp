@@ -1,8 +1,17 @@
+#include <cerrno>
+#include <csignal>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
+
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include "quendor/host_port.hpp"
 #include "quendor/text.hpp"
@@ -11,13 +20,168 @@
 
 namespace {
 
+volatile sig_atomic_t g_winch_pending = 0;
+volatile sig_atomic_t g_term_dirty = 0;
+
+void restore_terminal() {
+  if (!g_term_dirty) {
+    return;
+  }
+  g_term_dirty = 0;
+  // Reset the scroll region and attributes. write() is async-signal-safe.
+  static const char seq[] = "\033[r\033[?7h\033[0m\n";
+  const ssize_t n = ::write(STDOUT_FILENO, seq, sizeof(seq) - 1);
+  (void)n;
+}
+
+void on_winch(int) { g_winch_pending = 1; }
+
+void on_fatal_signal(int sig) {
+  restore_terminal();
+  std::signal(sig, SIG_DFL);
+  ::raise(sig);
+}
+
+std::string fit_left(const std::string& left, int room) {
+  if (room <= 0) {
+    return {};
+  }
+  if (static_cast<int>(left.size()) <= room) {
+    return left;
+  }
+  if (room <= 3) {
+    return left.substr(0, static_cast<std::size_t>(room));
+  }
+  const int keep = room - 3;
+  int brk = -1;
+  for (int i = keep - 1; i >= 0; --i) {
+    if (left[static_cast<std::size_t>(i)] == ' ') {
+      brk = i;
+      break;
+    }
+  }
+  std::string out = (brk > 0) ? left.substr(0, static_cast<std::size_t>(brk))
+                              : left.substr(0, static_cast<std::size_t>(keep));
+  out += "...";
+  if (static_cast<int>(out.size()) > room) {
+    out.resize(static_cast<std::size_t>(room));
+  }
+  return out;
+}
+
+// Whole row, location on the left, score/time block flush right.
+// At least 8 columns are held for the right block when the row is wide enough.
+std::string format_status_line(const std::string& left, const std::string& right, int cols) {
+  if (cols < 1) {
+    return {};
+  }
+  std::string line(static_cast<std::size_t>(cols), ' ');
+  int rsz = static_cast<int>(right.size());
+  if (rsz > cols) {
+    rsz = cols;
+  }
+  const int rpos = cols - rsz;
+  for (int i = 0; i < rsz; ++i) {
+    line[static_cast<std::size_t>(rpos + i)] = right[static_cast<std::size_t>(i)];
+  }
+  int reserve = static_cast<int>(right.size());
+  if (reserve < 8) {
+    reserve = 8;
+  }
+  if (reserve > cols) {
+    reserve = cols;
+  }
+  int left_room = cols - reserve;
+  if (left_room > 0) {
+    --left_room;
+  }
+  if (left_room < 0) {
+    left_room = 0;
+  }
+  const std::string fitted = fit_left(left, left_room);
+  for (int i = 0; i < static_cast<int>(fitted.size()) && i < cols; ++i) {
+    line[static_cast<std::size_t>(i)] = fitted[static_cast<std::size_t>(i)];
+  }
+  return line;
+}
+
 class StdioHost final : public quendor::HostPort {
  public:
   std::string save_path = "quendor.sav";
   std::string restore_path = "quendor.sav";
   bool prompt_paths = true;
+  bool force_line_status = false;
+  bool screen_mode_ = false;
+  int rows_ = 24;
+  int cols_ = 80;
+  std::string status_left_;
+  std::string status_right_;
+
+  void query_size() {
+    struct winsize ws;
+    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
+      cols_ = ws.ws_col;
+      rows_ = ws.ws_row;
+    } else {
+      cols_ = 80;
+      rows_ = 24;
+    }
+  }
+
+  void paint_status() {
+    if (!screen_mode_) {
+      return;
+    }
+    const std::string line = format_status_line(status_left_, status_right_, cols_);
+    // Disable autowrap so a full-width row does not scroll the status line.
+    std::fputs("\033[?7l\0337\033[1;1H\033[7m", stdout);
+    std::fwrite(line.data(), 1, line.size(), stdout);
+    std::fputs("\033[0m\0338\033[?7h", stdout);
+    std::fflush(stdout);
+  }
+
+  void note_resize() {
+    if (!screen_mode_ || !g_winch_pending) {
+      return;
+    }
+    g_winch_pending = 0;
+    query_size();
+    if (rows_ < 2) {
+      rows_ = 2;
+    }
+    std::fprintf(stdout, "\033[%d;%dr", 2, rows_);
+    paint_status();
+  }
+
+  // Fixed top row when stdout is a terminal. Returns false when line mode stays.
+  bool enter_screen() {
+    if (force_line_status || ::isatty(STDOUT_FILENO) != 1) {
+      return false;
+    }
+    query_size();
+    if (rows_ < 2 || cols_ < 1) {
+      return false;
+    }
+    g_term_dirty = 1;
+    screen_mode_ = true;
+    std::fprintf(stdout, "\033[%d;%dr\033[%d;1H", 2, rows_, 2);
+    std::fflush(stdout);
+
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_winch;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGWINCH, &sa, nullptr);
+    sa.sa_handler = on_fatal_signal;
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);
+    return true;
+  }
 
   void print_char(std::uint16_t zscii) override {
+    note_resize();
     if (zscii == 13) {
       std::fputc('\n', stdout);
     } else if (zscii >= 32 && zscii < 127) {
@@ -28,15 +192,67 @@ class StdioHost final : public quendor::HostPort {
   }
 
   void draw_status(const std::string& left, const std::string& right) override {
-    std::fprintf(stderr, "\r\033[7m %-40.40s %8s \033[0m\n", left.c_str(), right.c_str());
+    status_left_ = left;
+    status_right_ = right;
+    if (!screen_mode_) {
+      std::fprintf(stderr, "\r\033[7m %-40.40s %8s \033[0m\n", left.c_str(), right.c_str());
+      return;
+    }
+    note_resize();
+    paint_status();
   }
 
   bool read_line(std::string& out) override {
     out.clear();
-    if (!std::getline(std::cin, out)) {
-      return false;
+    note_resize();
+    std::fflush(stdout);
+    if (!screen_mode_) {
+      if (!std::getline(std::cin, out)) {
+        return false;
+      }
+      return true;
     }
-    return true;
+
+    std::string acc;
+    char buf[256];
+    for (;;) {
+      note_resize();
+      struct pollfd pfd;
+      std::memset(&pfd, 0, sizeof(pfd));
+      pfd.fd = STDIN_FILENO;
+      pfd.events = POLLIN;
+      const int rc = ::poll(&pfd, 1, -1);
+      if (rc < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return false;
+      }
+      const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
+      if (n < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return false;
+      }
+      if (n == 0) {
+        if (acc.empty()) {
+          return false;
+        }
+        out = std::move(acc);
+        return true;
+      }
+      for (ssize_t i = 0; i < n; ++i) {
+        const char ch = buf[i];
+        if (ch == '\n') {
+          out = std::move(acc);
+          return true;
+        }
+        if (ch != '\r') {
+          acc.push_back(ch);
+        }
+      }
+    }
   }
 
   void transcript_char(std::uint16_t zscii) override {
@@ -110,17 +326,29 @@ class StdioHost final : public quendor::HostPort {
   }
 
   void fatal(const std::string& message) override {
+    screen_mode_ = false;
+    restore_terminal();
     std::fprintf(stderr, "quendor: fatal: %s\n", message.c_str());
+  }
+
+  void diagnostic(const std::string& message) override {
+    if (screen_mode_) {
+      std::fprintf(stdout, "\n[%s]\n", message.c_str());
+      std::fflush(stdout);
+    } else {
+      std::fprintf(stderr, "quendor: %s\n", message.c_str());
+    }
   }
 };
 
 void usage(const char* argv0) {
   std::fprintf(stderr,
-               "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] <story>\n"
+               "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] [--line-status] <story>\n"
                "  (default) load and print header smoke info\n"
                "  --run              execute until quit / need-input / error\n"
                "  --save-file PATH   default Quetzal path (also restore)\n"
-               "  --no-save-prompt   use path without prompting\n",
+               "  --no-save-prompt   use path without prompting\n"
+               "  --line-status      scrolling status line (no fixed top bar)\n",
                argv0);
 }
 
@@ -139,6 +367,8 @@ int main(int argc, char** argv) {
       return 0;
     } else if (a == "--no-save-prompt") {
       host.prompt_paths = false;
+    } else if (a == "--line-status") {
+      host.force_line_status = true;
     } else if (a == "--save-file" && i + 1 < argc) {
       host.save_path = argv[++i];
       host.restore_path = host.save_path;
@@ -184,6 +414,11 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
+
+  host.enter_screen();
+  struct TermGuard {
+    ~TermGuard() { restore_terminal(); }
+  } guard;
 
   for (;;) {
     const auto st = vm.run();
