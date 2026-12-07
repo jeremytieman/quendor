@@ -74,7 +74,7 @@ Each item is something Standards leave undefined, underspecified, or contested. 
 
 | ID | Question | Notes |
 | --- | --- | --- |
-| Q-RND-1 | Predictable algorithm when `|seed|<1000`? | Suggested rising sequence — adopt for testability? |
+| Q-RND-1 | Predictable algorithm when `|seed|<1000`? | **Decided** in [`0002`](../decisions/0002-rng-mt19937.md): counting `1..S`. Engine is `std::mt19937`; sequences must repeat inside Quendor, not match other interpreters. |
 | Q-RND-2 | Timed input host timer resolution | `time/10` seconds; jitter policy |
 | Q-SND-1 | TLH slow-interpreter pacing hack? | §9 remarks — emulate for Lurking Horror sounds? |
 

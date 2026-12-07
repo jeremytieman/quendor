@@ -1,0 +1,178 @@
+#pragma once
+
+#include "quendor/decode.hpp"
+#include "quendor/header.hpp"
+#include "quendor/host_port.hpp"
+#include "quendor/loader.hpp"
+#include "quendor/memory.hpp"
+#include "quendor/objects.hpp"
+#include "quendor/stack.hpp"
+#include "quendor/types.hpp"
+
+#include <cstdint>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace quendor {
+
+class Vm {
+ public:
+  explicit Vm(HostPort& host) : host_(host) {}
+
+  bool load(std::vector<Byte> story_bytes, std::string* error_out = nullptr);
+  bool load_file(const std::string& path, std::string* error_out = nullptr);
+
+  /// Soft restart: reload initial dynamic, empty stacks, preserve Flags2 bits 0–1.
+  void restart();
+
+  /// Initial boot after load (same as restart without preserving Flags2).
+  void reset();
+
+  RunState run(std::uint64_t max_instructions = 0);
+
+  /// Complete a pending `sread` after `NeedInput` (or call directly from tests).
+  bool provide_input(const std::string& line);
+
+  [[nodiscard]] RunState state() const noexcept { return state_; }
+  [[nodiscard]] Address pc() const noexcept { return pc_; }
+  [[nodiscard]] const StoryHeader& header() const noexcept { return header_; }
+  [[nodiscard]] Memory& memory() noexcept { return mem_; }
+  [[nodiscard]] const Memory& memory() const noexcept { return mem_; }
+  [[nodiscard]] Stack& stack() noexcept { return stack_; }
+  [[nodiscard]] ObjectTable& objects() noexcept { return objects_; }
+  [[nodiscard]] const std::string& last_error() const noexcept { return last_error_; }
+  [[nodiscard]] const std::vector<Byte>& original_image() const noexcept { return story_image_; }
+
+  [[nodiscard]] Word read_var(Byte var);
+  void write_var(Byte var, Word value);
+
+  /// Force status redraw (also used by show_status / before sread).
+  void update_status_line();
+
+  /// Testing hook. `seed == 0` reseeds unpredictably (random mode). Any other
+  /// value enters predictable mode with modulus `|seed|` (same as `random -|seed|`).
+  void seed_random(int seed);
+
+  /// Copy of the RNG plus predictable-mode counters. Does not change state.
+  [[nodiscard]] std::string rng_fingerprint() const;
+
+  /// How many hidden `score` probes have run on this VM.
+  [[nodiscard]] int score_probe_count() const noexcept { return score_probe_count_; }
+
+ private:
+  HostPort& host_;
+  Memory mem_;
+  std::vector<Byte> story_image_;  // pristine story for restart / CMem
+  StoryHeader header_;
+  Stack stack_;
+  ObjectTable objects_;
+  Address pc_ = 0;
+  RunState state_ = RunState::StoppedQuit;
+  std::string last_error_;
+  // Not part of Quetzal saved state (03c §14). Seeded per decision 0002.
+  std::mt19937 rng_{};
+  bool rng_predictable_ = false;
+  std::uint32_t rng_pred_mod_ = 0;   // |seed|; cycle 1..mod when 1..999
+  std::uint32_t rng_pred_next_ = 1;
+
+  // Output streams (03b §9)
+  bool stream1_ = true;
+  bool stream4_ = false;
+  struct MemStream {
+    Address table = 0;
+    Word count = 0;
+    Word capacity = 0;
+  };
+  std::vector<MemStream> stream3_;
+
+  bool pending_sread_ = false;
+  Word pending_text_ = 0;
+  Word pending_parse_ = 0;
+
+  // Hidden "score" probe. Not part of the story state that the probe restores.
+  struct ScoreCacheKey {
+    Word release = 0;
+    Word checksum = 0;
+    char serial[6]{};
+    [[nodiscard]] bool operator==(const ScoreCacheKey& other) const {
+      return release == other.release && checksum == other.checksum &&
+             std::memcmp(serial, other.serial, 6) == 0;
+    }
+  };
+  bool score_cached_ = false;
+  bool score_known_ = false;
+  int score_max_ = 0;
+  ScoreCacheKey score_key_{};
+  int score_probe_count_ = 0;
+  bool probe_active_ = false;
+  bool probe_stop_ = false;
+  std::string probe_capture_;
+
+  struct VmSnapshot {
+    std::vector<Byte> memory;
+    Address static_base = 0;
+    std::vector<CallFrame> frames;
+    std::vector<Word> eval;
+    StoryHeader header;
+    Address pc = 0;
+    RunState state = RunState::StoppedQuit;
+    std::string last_error;
+    std::mt19937 rng{};
+    bool rng_predictable = false;
+    std::uint32_t rng_pred_mod = 0;
+    std::uint32_t rng_pred_next = 1;
+    bool stream1 = true;
+    bool stream4 = false;
+    std::vector<MemStream> stream3;
+    bool pending_sread = false;
+    Word pending_text = 0;
+    Word pending_parse = 0;
+  };
+
+  void fail(const std::string& msg);
+  void step();
+  void execute(const Instruction& insn, const Word* ops, int nops);
+
+  Word eval_operand(OperandType type, Word raw);
+  void do_store(Byte var, Word value);
+  void do_branch(const Instruction& insn, bool condition);
+  void do_call(Word packed, const Word* args, int nargs, bool discard, Byte store_var);
+  void do_return(Word value);
+  void print_zstring(Address byte_addr);
+  void print_zscii(Word z);
+  void print_number(std::int16_t n);
+
+  void output_stream_op(std::int16_t number, Word table);
+  void do_sread(Word text_buf, Word parse_buf);
+  void finish_sread(Word text_buf, Word parse_buf, const std::string& line);
+  void probe_score_max(Word text_buf, Word parse_buf);
+  [[nodiscard]] ScoreCacheKey current_score_key() const;
+  [[nodiscard]] bool score_cache_matches() const;
+  void clear_score_cache();
+  [[nodiscard]] VmSnapshot take_snapshot() const;
+  void restore_snapshot(const VmSnapshot& snap);
+  void end_probe();
+  void do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag);
+  [[nodiscard]] std::string read_text_buffer_chars(Word text_buf) const;
+  void echo_player_input(const std::string& line);
+
+  [[nodiscard]] bool stream2_on() const;
+  void set_stream2(bool on);
+
+  Word random_op(Word range);
+  void reseed_unpredictable();
+  void enter_predictable(std::uint32_t mag);
+  [[nodiscard]] Word random_uniform(Word range);
+
+  void apply_rst_header_fields();
+  void reload_dynamic_from_story();
+  void do_save(const Instruction& insn);
+  void do_restore(const Instruction& insn);
+  /// V3: branch false. V4+: store 0. Does not stop the machine.
+  void restore_soft_fail(const Instruction& insn, const std::string& why);
+  void apply_branch_bytes(Address branch_pc, bool condition);
+};
+
+}  // namespace quendor

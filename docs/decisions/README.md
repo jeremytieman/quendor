@@ -4,8 +4,9 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 
 | ID | Title | Status |
 | --- | --- | --- |
-| [`0001-v3-testing-pause.md`](0001-v3-testing-pause.md) | V3 testing-pause carve-out + MIT license | Accepted (pending merge of this PR) |
+| [`0001-v3-testing-pause.md`](0001-v3-testing-pause.md) | V3 testing-pause carve-out + MIT license | Accepted |
+| [`0002-rng-mt19937.md`](0002-rng-mt19937.md) | RNG: mt19937, rejection sampling, counting mode | Accepted |
 
 ## Template
 
-When adding a decision, use the structure in `0001` (Context / Decision / Consequences / Links). For Standard grey-area deviations, also use the decision-log template in `docs/spec/04`.
+Use [`TEMPLATE.md`](TEMPLATE.md) for new entries (Context / Decision / Consequences / Links). For Standard grey-area deviations, also follow the decision-log notes in `docs/spec/04`.

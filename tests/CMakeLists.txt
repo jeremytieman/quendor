@@ -1,0 +1,17 @@
+add_executable(quendor_tests
+  test_main.cpp
+  fixture_v3.cpp
+  test_tui_screen.cpp
+)
+
+target_link_libraries(quendor_tests PRIVATE quendor::core)
+target_include_directories(quendor_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/hosts/linux-tui)
+
+if(TARGET quendor_tui)
+  target_compile_definitions(quendor_tests PRIVATE "QUENDOR_TUI_PATH=\"$<TARGET_FILE:quendor_tui>\"")
+  add_dependencies(quendor_tests quendor_tui)
+endif()
+
+add_test(NAME quendor_tests COMMAND quendor_tests)

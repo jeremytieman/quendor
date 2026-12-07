@@ -19,6 +19,21 @@ Shared **portable** core, thin platform hosts. Specs use BCP 14 language. Licens
 
 [`docs/decisions/`](docs/decisions/) — including the [V3 testing-pause carve-out](docs/decisions/0001-v3-testing-pause.md).
 
+## Build
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/hosts/linux-tui/quendor --run path/to/story.z3
+```
+
+Requires CMake 3.16+ and a C++17 compiler. Optional: `-DQUENDOR_ENABLE_SANITIZERS=ON`.
+
+CI workflow template: [`ci/workflows/ci.yml`](ci/workflows/ci.yml) (copy into `.github/workflows/` — see [`ci/README.md`](ci/README.md)).
+
+Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
+
 ## Hard rules
 
 - **No Infocom (or other commercial) story files** in this repository — not in git history, not in CI artifacts, not as fixtures.
@@ -28,4 +43,8 @@ Shared **portable** core, thin platform hosts. Specs use BCP 14 language. Licens
 
 ## Status
 
-Specs and implementation plan on `master`. V3 pause decision under review. No interpreter code yet.
+**P3 (this branch):** Quetzal 1.4 IFZS save/restore (`IFhd` / `CMem|UMem` / `Stks`), V3 `save`/`restore`/`restart`/`verify`, Flags2 bits 0–1 preserved across restore/restart, HostPort file hooks, linux-tui `--save-file` / prompt, self-tests for `catch` cookies (= frame count) and non-V6 dummy oldest frame. Stacked on P2 I/O+parse.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`CODE_OF_MERIT.md`](CODE_OF_MERIT.md).
