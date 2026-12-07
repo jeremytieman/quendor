@@ -130,6 +130,7 @@ jobs:
         run: chmod +x ./gradlew && ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
 
       - name: Print APK certificate SHA-256
+        id: apkcert
         env:
           REQUIRE_RELEASE_CERT: ${{ github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
         run: |
@@ -140,17 +141,29 @@ jobs:
           EXPECTED="D32B7F0916A34B0689982C514C5DF10CF777412C26F61E35E4F0DE720731CA9C"
           GOT=$(printf '%s\n' "$OUT" | awk -F': ' '/SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
           echo "APK signer SHA-256: ${GOT}"
-          if [ "$REQUIRE_RELEASE_CERT" = "true" ]; then
-            if [ "$GOT" != "$EXPECTED" ]; then
+          if [ "$GOT" = "$EXPECTED" ]; then
+            ARTIFACT=quendor-android-release-signed
+            NAME=quendor-release.apk
+            if [ "$REQUIRE_RELEASE_CERT" = "true" ]; then
+              echo "APK signer SHA-256 matches D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C"
+            fi
+          else
+            if [ "$REQUIRE_RELEASE_CERT" = "true" ]; then
               echo "Expected signer SHA-256 D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C"
               exit 1
             fi
-            echo "APK signer SHA-256 matches D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C"
+            ARTIFACT=quendor-android-debug-UNSTABLE-KEY
+            NAME=quendor-debug-UNSTABLE-KEY.apk
+            echo "Debug fallback: artifact ${ARTIFACT}. Do not install this over a play-through."
           fi
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp "$APK" "$RUNNER_TEMP/apk/$NAME"
+          echo "artifact_name=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$RUNNER_TEMP/apk/$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Upload debug APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: quendor-android-debug
-          path: hosts/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.apkcert.outputs.artifact_name }}
+          path: ${{ steps.apkcert.outputs.apk_path }}
           if-no-files-found: error

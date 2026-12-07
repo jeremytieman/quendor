@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Base64
 
 plugins {
@@ -19,11 +20,12 @@ if (releasePartial) {
         "Release signing needs every one of ${releaseSecretNames.joinToString(", ")}, or none of them.",
     )
 }
-val releaseStore = layout.buildDirectory.file("quendor-release.keystore").get().asFile
+// CI sets RUNNER_TEMP. Do not drop the keystore into app/build/.
+val releaseStoreDir = System.getenv("RUNNER_TEMP")?.takeIf { it.isNotBlank() }
+    ?: System.getProperty("java.io.tmpdir")
+val releaseStore = File(releaseStoreDir, "quendor-release.keystore")
 if (releaseConfigured) {
-    logger.lifecycle(
-        "Quendor signing: release keystore from the environment (alias ${releaseSecrets["ANDROID_KEY_ALIAS"]})",
-    )
+    logger.lifecycle("Quendor signing: release keystore from the environment")
 } else {
     logger.lifecycle("Quendor signing: debug keystore (release secrets are not set)")
 }
@@ -77,6 +79,10 @@ android {
 
     buildTypes {
         debug {
+            // The sideload MVP is assembleDebug so the APK stays debuggable.
+            // When the release keystore is configured, this build type still
+            // uses it. Updates then keep one signer. The debug keystore is
+            // only the fallback when those secrets are absent.
             if (releaseConfigured) {
                 signingConfig = signingConfigs.getByName("releaseEnv")
             }
