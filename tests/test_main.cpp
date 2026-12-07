@@ -975,6 +975,132 @@ void test_restart_preserves_flags2() {
   expect(vm.stack().frame_count() == 0, "restart clears stack");
 }
 
+quendor::Word g(const quendor::Vm& vm, int n) {
+  return vm.memory().read16(vm.header().globals + static_cast<quendor::Address>(n) * 2);
+}
+
+void test_random_opcode() {
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_random_seq_v3(), &err), "random seq load");
+  expect(vm.run(1000) == quendor::RunState::StoppedQuit, "random seq quit");
+  expect(g(vm, 0) == 0, "random -4 stores 0");
+  const quendor::Word cycle[] = {1, 2, 3, 4, 1};
+  bool cycle_ok = true;
+  for (int i = 0; i < 5; ++i) {
+    if (g(vm, 1 + i) != cycle[i]) {
+      cycle_ok = false;
+    }
+  }
+  expect(cycle_ok, "seed 4 cycles 1,2,3,4,1");
+  expect(g(vm, 6) == 0, "random 0 stores 0");
+  expect(g(vm, 7) >= 1 && g(vm, 7) <= 7, "after reseed, random 7 in range");
+  expect(g(vm, 8) >= 1 && g(vm, 8) <= 7, "second random 7 in range");
+  expect(g(vm, 9) == 0, "random 0x8000 stores 0");
+
+  quendor::Vm vm2(host);
+  expect(vm2.load(quendor::test::make_random_seq_v3(), &err), "random seq second load");
+  expect(vm2.run(1000) == quendor::RunState::StoppedQuit, "random seq second quit");
+  expect(g(vm2, 10) == g(vm, 10) && g(vm, 10) >= 1 && g(vm, 10) <= 5,
+         "seed -32768 then random 5 is deterministic and in range");
+
+  // Eight draws with an external seed, then restart must not replay that sequence.
+  quendor::StringHost host3;
+  quendor::Vm vm3(host3);
+  expect(vm3.load(quendor::test::make_random_draws_v3(), &err), "draws load");
+  vm3.seed_random(4);
+  expect(vm3.run(1000) == quendor::RunState::StoppedQuit, "draws quit");
+  const quendor::Word seeded[] = {1, 2, 3, 4, 1, 2, 3, 4};
+  bool seeded_ok = true;
+  for (int i = 0; i < 8; ++i) {
+    if (g(vm3, i) != seeded[i]) {
+      seeded_ok = false;
+    }
+  }
+  expect(seeded_ok, "seed_random(4) then random 4 repeats 1..4");
+
+  quendor::Vm vm4(host3);
+  expect(vm4.load(quendor::test::make_random_draws_v3(), &err), "draws restart load");
+  vm4.seed_random(4);
+  vm4.restart();
+  expect(vm4.run(1000) == quendor::RunState::StoppedQuit, "draws after restart quit");
+  bool same = true;
+  for (int i = 0; i < 8; ++i) {
+    if (g(vm4, i) != seeded[i]) {
+      same = false;
+    }
+  }
+  expect(!same, "restart reseeds instead of replaying seed 4");
+  bool in_range = true;
+  bool all_eq = true;
+  for (int i = 0; i < 8; ++i) {
+    if (g(vm4, i) < 1 || g(vm4, i) > 4) {
+      in_range = false;
+    }
+    if (g(vm4, i) != g(vm4, 0)) {
+      all_eq = false;
+    }
+  }
+  expect(in_range, "after restart, random 4 stays in 1..4");
+  expect(!all_eq, "after restart, random 4 is not a constant");
+
+  // A failed restore must not rewind or reseed the generator.
+  quendor::StringHost host5;
+  quendor::Vm vm5(host5);
+  expect(vm5.load(quendor::test::make_random_restore_v3(), &err), "random restore load");
+  expect(vm5.run(1000) == quendor::RunState::StoppedQuit, "random restore quit");
+  expect(g(vm5, 0) == 0 && g(vm5, 1) == 1 && g(vm5, 2) == 2,
+         "failed restore leaves the predictable sequence running");
+}
+
+void test_random_distribution() {
+  constexpr int kSamples = 2000;
+  const int ranges[] = {2, 3, 7, 10, 16};
+  for (int range : ranges) {
+    quendor::StringHost host;
+    quendor::Vm vm(host);
+    std::string err;
+    expect(vm.load(quendor::test::make_random_hist_v3(), &err), "hist load");
+    const quendor::Address globals = vm.header().globals;
+    vm.memory().write16(globals + 0, static_cast<quendor::Word>(kSamples - 1));
+    vm.memory().write16(globals + 2, static_cast<quendor::Word>(range));
+    for (int i = 0; i < range; ++i) {
+      vm.memory().write16(0x0100 + static_cast<quendor::Address>(i) * 2, 0);
+    }
+    const auto st = vm.run(200000);
+    expect(st == quendor::RunState::StoppedQuit, "hist quit");
+    if (st != quendor::RunState::StoppedQuit) {
+      std::fprintf(stderr, "  range %d err: %s\n", range, vm.last_error().c_str());
+      continue;
+    }
+    bool coverage = true;
+    bool bounded = true;
+    double chi = 0;
+    const double expected = static_cast<double>(kSamples) / static_cast<double>(range);
+    int total = 0;
+    for (int v = 0; v < range; ++v) {
+      const int count = vm.memory().read16(0x0100 + static_cast<quendor::Address>(v) * 2);
+      total += count;
+      if (count == 0) {
+        coverage = false;
+      }
+      const double d = static_cast<double>(count) - expected;
+      chi += (d * d) / expected;
+    }
+    if (total != kSamples) {
+      bounded = false;
+    }
+    // df = range-1. A loose ceiling: the period-16 generator misses bins entirely.
+    const double limit = 40.0 + 4.0 * static_cast<double>(range);
+    expect(coverage && bounded, "every value in 1..range is hit");
+    expect(chi < limit, "histogram is roughly uniform");
+    if (!coverage || !bounded || chi >= limit) {
+      std::fprintf(stderr, "  range %d total %d chi %.2f limit %.1f\n", range, total, chi, limit);
+    }
+  }
+}
+
 }  // namespace
 
 int run_tui_screen_tests();
@@ -1002,6 +1128,8 @@ int main() {
   test_restart_preserves_flags2();
   test_cmem_runs_and_trailing_zeros();
   test_quetzal_roundtrip_pad_and_corrupt();
+  test_random_opcode();
+  test_random_distribution();
   g_failures += run_tui_screen_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -49,6 +49,10 @@ class Vm {
   /// Force status redraw (also used by show_status / before sread).
   void update_status_line();
 
+  /// Testing hook. `seed == 0` reseeds unpredictably (random mode). Any other
+  /// value enters predictable mode with modulus `|seed|` (same as `random -|seed|`).
+  void seed_random(int seed);
+
  private:
   HostPort& host_;
   Memory mem_;
@@ -59,7 +63,11 @@ class Vm {
   Address pc_ = 0;
   RunState state_ = RunState::StoppedQuit;
   std::string last_error_;
-  Word rng_state_ = 1;
+  // 32-bit LCG state. Not part of Quetzal saved state (03c §14).
+  std::uint32_t rng_state_ = 1;
+  bool rng_predictable_ = false;
+  std::uint32_t rng_pred_mod_ = 0;   // |seed|; cycle 1..mod when 1..999
+  std::uint32_t rng_pred_next_ = 1;
 
   // Output streams (03b §9)
   bool stream1_ = true;
@@ -99,6 +107,8 @@ class Vm {
   void set_stream2(bool on);
 
   Word random_op(Word range);
+  void reseed_unpredictable();
+  [[nodiscard]] Word random_uniform(Word range);
 
   void apply_rst_header_fields();
   void reload_dynamic_from_story();

@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 
 namespace quendor {
@@ -97,7 +99,9 @@ void Vm::reset() {
   stack_.reset();
   last_error_.clear();
   state_ = RunState::Running;
-  rng_state_ = 1;
+  // Random mode is the default after start and restart (03c §14). A fixed
+  // seed would replay the same daemon moves every session.
+  reseed_unpredictable();
   stream1_ = true;
   stream4_ = false;
   stream3_.clear();
@@ -527,17 +531,90 @@ void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line
   }
 }
 
+void Vm::reseed_unpredictable() {
+  rng_predictable_ = false;
+  rng_pred_mod_ = 0;
+  rng_pred_next_ = 1;
+  std::uint32_t s = 0;
+  try {
+    std::random_device rd;
+    s = static_cast<std::uint32_t>(rd());
+  } catch (...) {
+    s = 0;
+  }
+  const auto ticks = static_cast<std::uint32_t>(
+      std::chrono::high_resolution_clock::now().time_since_epoch().count());
+  s ^= ticks;
+  s *= 0x9E3779B9u;
+  if (s == 0) {
+    s = 0x6D2B79F5u;
+  }
+  rng_state_ = s;
+}
+
+void Vm::seed_random(int seed) {
+  if (seed == 0) {
+    reseed_unpredictable();
+    return;
+  }
+  std::uint32_t mag = 0;
+  if (seed == -32768) {
+    mag = 32768u;
+  } else if (seed < 0) {
+    mag = static_cast<std::uint32_t>(-seed);
+  } else {
+    mag = static_cast<std::uint32_t>(seed);
+  }
+  rng_predictable_ = true;
+  rng_pred_mod_ = mag;
+  rng_pred_next_ = 1;
+  rng_state_ = mag * 0x9E3779B9u + 1u;
+  if (rng_state_ == 0) {
+    rng_state_ = 1;
+  }
+}
+
+Word Vm::random_uniform(Word range) {
+  // Rejection sampling: a 16-bit LCG modulo range was biased and, with
+  // multiplier 0x41C6, collapsed to a 16-state cycle (random 2 always
+  // returned 2). This 32-bit LCG has full period; discard the leftover
+  // tail so every residue in 0..range-1 is equally likely.
+  const std::uint32_t r = range;
+  const std::uint64_t bound = (0x100000000ull / r) * static_cast<std::uint64_t>(r);
+  std::uint32_t x = 0;
+  do {
+    rng_state_ = rng_state_ * 1664525u + 1013904223u;
+    x = rng_state_;
+  } while (static_cast<std::uint64_t>(x) >= bound);
+  return static_cast<Word>(static_cast<std::uint32_t>(x % r) + 1u);
+}
+
 Word Vm::random_op(Word range) {
   if (range == 0) {
-    rng_state_ = 1;
+    reseed_unpredictable();
     return 0;
   }
-  if (static_cast<std::int16_t>(range) < 0) {
-    rng_state_ = static_cast<Word>(-static_cast<std::int16_t>(range));
+  const auto signed_range = static_cast<std::int16_t>(range);
+  if (signed_range < 0) {
+    // 0x8000 is -32768; negating that signed value is undefined.
+    const std::uint32_t mag =
+        (range == 0x8000) ? 32768u : static_cast<std::uint32_t>(-signed_range);
+    rng_predictable_ = true;
+    rng_pred_mod_ = mag;
+    rng_pred_next_ = 1;
+    rng_state_ = mag * 0x9E3779B9u + 1u;
+    if (rng_state_ == 0) {
+      rng_state_ = 1;
+    }
     return 0;
   }
-  rng_state_ = static_cast<Word>(rng_state_ * 0x41C6 + 0x3309);
-  return static_cast<Word>((rng_state_ % range) + 1);
+  // Standards remark (03c §14): |S| < 1000 cycles 1..S, then folds into 1..range.
+  if (rng_predictable_ && rng_pred_mod_ > 0 && rng_pred_mod_ < 1000) {
+    const std::uint32_t v = rng_pred_next_;
+    rng_pred_next_ = (rng_pred_next_ >= rng_pred_mod_) ? 1u : rng_pred_next_ + 1u;
+    return static_cast<Word>(((v - 1u) % range) + 1u);
+  }
+  return random_uniform(range);
 }
 
 void Vm::step() {

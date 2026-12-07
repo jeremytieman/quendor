@@ -400,12 +400,14 @@ class StdioHost final : public quendor::HostPort {
 
 void usage(const char* argv0) {
   std::fprintf(stderr,
-               "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] [--line-status] <story>\n"
+               "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] [--line-status]\n"
+               "          [--rng-seed N] <story>\n"
                "  (default) load and print header smoke info\n"
                "  --run              execute until quit / need-input / error\n"
                "  --save-file PATH   default Quetzal path (also restore)\n"
                "  --no-save-prompt   use path without prompting\n"
-               "  --line-status      scrolling status line (no fixed top bar)\n",
+               "  --line-status      scrolling status line (no fixed top bar)\n"
+               "  --rng-seed N       predictable RNG seed |N| (0 reseeds from entropy)\n",
                argv0);
 }
 
@@ -414,6 +416,8 @@ void usage(const char* argv0) {
 int main(int argc, char** argv) {
   bool run = false;
   const char* path = nullptr;
+  bool have_rng_seed = false;
+  int rng_seed = 0;
   StdioHost host;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -426,6 +430,9 @@ int main(int argc, char** argv) {
       host.prompt_paths = false;
     } else if (a == "--line-status") {
       host.force_line_status = true;
+    } else if (a == "--rng-seed" && i + 1 < argc) {
+      have_rng_seed = true;
+      rng_seed = std::atoi(argv[++i]);
     } else if (a == "--save-file" && i + 1 < argc) {
       host.save_path = argv[++i];
       host.restore_path = host.save_path;
@@ -450,6 +457,9 @@ int main(int argc, char** argv) {
   if (!vm.load_file(path, &err)) {
     std::fprintf(stderr, "load failed: %s\n", err.c_str());
     return 1;
+  }
+  if (have_rng_seed) {
+    vm.seed_random(rng_seed);
   }
 
   const auto& h = vm.header();
