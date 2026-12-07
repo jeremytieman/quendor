@@ -22,3 +22,13 @@ compile_commands.json
 /fixtures/generated/*.zblorb
 .env
 *.pem
+
+# Android host. The debug keystore stays on the machine that built the APK.
+/hosts/android/.gradle/
+/hosts/android/build/
+/hosts/android/app/build/
+/hosts/android/app/.cxx/
+/hosts/android/local.properties
+*.apk
+*.aab
+*.keystore

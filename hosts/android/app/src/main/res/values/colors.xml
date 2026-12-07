@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="story_bg">#121212</color>
+    <color name="story_text">#E8E6E3</color>
+    <color name="status_bg">#1E3A5F</color>
+    <color name="status_text">#F5F7FA</color>
+    <color name="input_bg">#1C1C1C</color>
+    <color name="input_text">#FFFFFF</color>
+    <color name="prompt">#9CD1FF</color>
+    <color name="launcher_bg">#1E3A5F</color>
+</resources>

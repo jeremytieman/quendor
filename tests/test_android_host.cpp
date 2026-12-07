@@ -1,0 +1,92 @@
+#include "android_host.hpp"
+#include "fixture_v3.hpp"
+
+#include "quendor/vm.hpp"
+#include "quendor/zscii_utf8.hpp"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_fail = 0;
+
+void expect(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL: %s\n", msg);
+    ++g_fail;
+  } else {
+    std::printf("ok: %s\n", msg);
+  }
+}
+
+void test_host_buffer() {
+  quendor::AndroidHost host;
+  host.print_char('H');
+  host.print_char('i');
+  host.print_char(13);
+  host.print_char(155);  // ä
+  host.draw_status("West of House", "Score: 0/350   Moves: 1");
+  host.diagnostic("restore: not a Quetzal save");
+  host.fatal("halt");
+
+  std::string ignored;
+  expect(!host.read_line(ignored) && ignored.empty(), "android read_line defers to the UI");
+  expect(host.take_text() == std::string("Hi\n") + quendor::zscii_to_utf8(155),
+         "android host buffers UTF-8 text");
+  expect(host.take_text().empty(), "take_text drains the buffer");
+  expect(host.status_left() == "West of House", "status location is kept whole for the view");
+  expect(host.status_right() == "Score: 0/350   Moves: 1", "status score text matches the core");
+  expect(host.take_diagnostics() == "restore: not a Quetzal save", "diagnostic is recorded");
+  expect(host.fatal_message() == "halt", "fatal message is recorded");
+
+  std::vector<std::uint8_t> saved;
+  expect(!host.save_quetzal(std::vector<std::uint8_t>{1, 2, 3}), "save without a callback fails");
+  host.save_fn = [&](const std::vector<std::uint8_t>& data) {
+    saved = data;
+    return true;
+  };
+  expect(host.save_quetzal(std::vector<std::uint8_t>{9, 8}) && saved.size() == 2 && saved[0] == 9,
+         "save callback receives the Quetzal bytes");
+
+  std::vector<std::uint8_t> restored;
+  expect(!host.restore_quetzal(restored) && restored.empty(), "restore without a callback fails");
+  host.restore_fn = [](std::vector<std::uint8_t>& out) {
+    out = {4, 5, 6};
+    return true;
+  };
+  expect(host.restore_quetzal(restored) && restored.size() == 3 && restored[2] == 6,
+         "restore callback fills the buffer");
+  host.restore_fn = [](std::vector<std::uint8_t>& out) {
+    out = {1};
+    return false;
+  };
+  expect(!host.restore_quetzal(restored), "restore callback can cancel");
+}
+
+void test_score_probe_stays_off_the_screen() {
+  quendor::AndroidHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_score_probe_v3(), &err), "android score probe load");
+  vm.memory().write16(0x10, 1);
+  expect(vm.run(1000) == quendor::RunState::NeedInput, "android host stops at the real prompt");
+  expect(vm.score_probe_count() == 1, "hidden score probe still runs");
+  const std::string shown = host.take_text();
+  expect(shown.find("possible") == std::string::npos, "probe text never reaches the android host");
+  expect(host.status_right() == "Score: 10/400   Moves: 5", "status shows the probed maximum");
+  expect(vm.provide_input("look"), "android host accepts the real line");
+  expect(vm.run(1000) == quendor::RunState::NeedInput, "play continues after the probe");
+  expect(vm.score_probe_count() == 1, "the second prompt does not probe again");
+  const std::string after = host.take_text();
+  expect(after.find("out of a possible") != std::string::npos, "the real score command is shown once");
+}
+
+}  // namespace
+
+int run_android_host_tests() {
+  test_host_buffer();
+  test_score_probe_stays_off_the_screen();
+  return g_fail;
+}
