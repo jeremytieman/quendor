@@ -1,0 +1,239 @@
+#include "fixture_v3.hpp"
+
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <string>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+int g_fail = 0;
+
+void expect(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL: %s\n", msg);
+    ++g_fail;
+  } else {
+    std::printf("ok: %s\n", msg);
+  }
+}
+
+int count_sub(const std::string& hay, const char* needle) {
+  int n = 0;
+  const std::size_t len = std::strlen(needle);
+  for (std::size_t i = 0; i + len <= hay.size(); ++i) {
+    if (std::memcmp(hay.data() + i, needle, len) == 0) {
+      ++n;
+    }
+  }
+  return n;
+}
+
+bool write_story(const std::vector<quendor::Byte>& bytes, char* path_template) {
+  const int fd = ::mkstemp(path_template);
+  if (fd < 0) {
+    return false;
+  }
+  const ssize_t n =
+      ::write(fd, bytes.data(), bytes.size());
+  ::close(fd);
+  return n == static_cast<ssize_t>(bytes.size());
+}
+
+bool open_pty(int* master, int* slave) {
+  *master = ::posix_openpt(O_RDWR | O_NOCTTY);
+  if (*master < 0) {
+    return false;
+  }
+  if (::grantpt(*master) != 0 || ::unlockpt(*master) != 0) {
+    ::close(*master);
+    return false;
+  }
+  const char* name = ::ptsname(*master);
+  if (name == nullptr) {
+    ::close(*master);
+    return false;
+  }
+  *slave = ::open(name, O_RDWR | O_NOCTTY);
+  if (*slave < 0) {
+    ::close(*master);
+    return false;
+  }
+  struct winsize ws;
+  std::memset(&ws, 0, sizeof(ws));
+  ws.ws_row = 24;
+  ws.ws_col = 80;
+  ::ioctl(*slave, TIOCSWINSZ, &ws);
+  return true;
+}
+
+// Captures the child's combined terminal output. Optional signal is delivered
+// after the alternate screen is up and the child is still running.
+std::string run_tui(const char* const* argv, int signal_after_enter, int* status_out) {
+  int master = -1;
+  int slave = -1;
+  if (!open_pty(&master, &slave)) {
+    if (status_out) {
+      *status_out = -1;
+    }
+    return {};
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(master);
+    ::close(slave);
+    if (status_out) {
+      *status_out = -1;
+    }
+    return {};
+  }
+  if (pid == 0) {
+    ::close(master);
+    ::setsid();
+    ::ioctl(slave, TIOCSCTTY, 0);
+    ::dup2(slave, STDIN_FILENO);
+    ::dup2(slave, STDOUT_FILENO);
+    ::dup2(slave, STDERR_FILENO);
+    if (slave > STDERR_FILENO) {
+      ::close(slave);
+    }
+    ::execv(argv[0], const_cast<char* const*>(argv));
+    _exit(127);
+  }
+  ::close(slave);
+
+  const int flags = ::fcntl(master, F_GETFL, 0);
+  ::fcntl(master, F_SETFL, flags | O_NONBLOCK);
+
+  std::string out;
+  int status = -1;
+  bool signaled = false;
+  bool saw_enter = false;
+  auto entered_at = std::chrono::steady_clock::time_point{};
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline) {
+    int st = 0;
+    const pid_t w = ::waitpid(pid, &st, WNOHANG);
+    struct pollfd pfd;
+    std::memset(&pfd, 0, sizeof(pfd));
+    pfd.fd = master;
+    pfd.events = POLLIN;
+    const int pr = ::poll(&pfd, 1, 50);
+    if (pr > 0) {
+      char buf[2048];
+      for (;;) {
+        const ssize_t n = ::read(master, buf, sizeof(buf));
+        if (n > 0) {
+          out.append(buf, buf + n);
+        } else {
+          break;
+        }
+      }
+    }
+    if (w == pid) {
+      status = st;
+      break;
+    }
+    if (!saw_enter && out.find("\033[?1049h") != std::string::npos &&
+        out.find("\033[2;24r") != std::string::npos) {
+      saw_enter = true;
+      entered_at = std::chrono::steady_clock::now();
+    }
+    // Handlers are installed just after the enter sequence is flushed.
+    if (signal_after_enter != 0 && !signaled && saw_enter &&
+        std::chrono::steady_clock::now() - entered_at > std::chrono::milliseconds(200)) {
+      ::kill(pid, signal_after_enter);
+      signaled = true;
+    }
+  }
+  if (status == -1) {
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
+  }
+  // Drain whatever the teardown wrote as the process died.
+  for (;;) {
+    char buf[2048];
+    const ssize_t n = ::read(master, buf, sizeof(buf));
+    if (n > 0) {
+      out.append(buf, buf + n);
+    } else {
+      break;
+    }
+  }
+  ::close(master);
+  if (status_out) {
+    *status_out = status;
+  }
+  return out;
+}
+
+}  // namespace
+
+int run_tui_screen_tests() {
+#ifdef QUENDOR_TUI_PATH
+  constexpr const char* kEnter = "\033[?1049h\033[2J\033[H\033[2;24r\033[2;1H";
+  constexpr const char* kTeardown = "\033[r\033[0m\033[?25h\033[?1049l";
+
+  char hello_path[] = "/tmp/quendor-hello-XXXXXX";
+  char sread_path[] = "/tmp/quendor-sread-XXXXXX";
+  expect(write_story(quendor::test::make_hello_v3(), hello_path), "write hello story");
+  expect(write_story(quendor::test::make_sread_v3(), sread_path), "write sread story");
+
+  {
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run", "--no-save-prompt", hello_path, nullptr};
+    int status = -1;
+    const std::string out = run_tui(argv, 0, &status);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "fullscreen hello exits 0");
+    expect(out.find(kEnter) != std::string::npos, "enter sequence is alt screen, clear, scroll region");
+    expect(out.size() >= std::strlen(kTeardown) &&
+               out.compare(out.size() - std::strlen(kTeardown), std::strlen(kTeardown), kTeardown) == 0,
+           "teardown is region, attributes, cursor, alt screen");
+    expect(count_sub(out, "\033[?1049h") == 1, "alternate screen entered once");
+    expect(count_sub(out, "\033[?1049l") == 1, "alternate screen left once");
+    expect(count_sub(out, "\033[?25h") == 1, "cursor restored once");
+    expect(out.find("Hello") != std::string::npos, "story text reached the screen");
+    if (out.find(kEnter) == std::string::npos ||
+        out.find(kTeardown) == std::string::npos) {
+      std::fprintf(stderr, "  captured (%zu bytes)\n", out.size());
+    }
+  }
+
+  {
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run", "--no-save-prompt", sread_path, nullptr};
+    int status = -1;
+    const std::string out = run_tui(argv, SIGINT, &status);
+    expect(WIFSIGNALED(status) && WTERMSIG(status) == SIGINT, "SIGINT kills the process");
+    expect(out.find(kEnter) != std::string::npos, "SIGINT path entered the alternate screen");
+    expect(count_sub(out, kTeardown) == 1, "SIGINT teardown runs exactly once");
+    expect(out.size() >= std::strlen(kTeardown) &&
+               out.compare(out.size() - std::strlen(kTeardown), std::strlen(kTeardown), kTeardown) == 0,
+           "SIGINT teardown sequence is exact");
+  }
+
+  {
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run",        "--no-save-prompt",
+                          "--line-status",  hello_path, nullptr};
+    int status = -1;
+    const std::string out = run_tui(argv, 0, &status);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "line mode hello exits 0");
+    expect(out.find("\033[?1049h") == std::string::npos, "line mode does not enter alt screen");
+    expect(out.find("\033[?1049l") == std::string::npos, "line mode does not leave alt screen");
+    expect(out.find("\033[2J") == std::string::npos, "line mode does not clear the screen");
+    expect(out.find("Hello") != std::string::npos, "line mode still prints the story");
+  }
+
+  ::unlink(hello_path);
+  ::unlink(sread_path);
+#else
+  std::printf("ok: tui screen tests skipped (no tui binary)\n");
+#endif
+  return g_fail;
+}

@@ -23,22 +23,45 @@ namespace {
 volatile sig_atomic_t g_winch_pending = 0;
 volatile sig_atomic_t g_term_dirty = 0;
 
-void restore_terminal() {
-  if (!g_term_dirty) {
-    return;
-  }
-  g_term_dirty = 0;
-  // Reset the scroll region and attributes. write() is async-signal-safe.
-  static const char seq[] = "\033[r\033[?7h\033[0m\n";
-  const ssize_t n = ::write(STDOUT_FILENO, seq, sizeof(seq) - 1);
-  (void)n;
+// Exact teardown, in order: scroll region, attributes, cursor, alternate screen.
+// write() only — safe to call from a signal handler. Idempotent.
+constexpr char kTeardown[] = "\033[r\033[0m\033[?25h\033[?1049l";
+
+void block_fatal_signals(sigset_t* old) {
+  sigset_t block;
+  sigemptyset(&block);
+  sigaddset(&block, SIGINT);
+  sigaddset(&block, SIGTERM);
+  sigaddset(&block, SIGHUP);
+  sigaddset(&block, SIGQUIT);
+  sigprocmask(SIG_BLOCK, &block, old);
 }
+
+void restore_terminal() {
+  sigset_t old;
+  block_fatal_signals(&old);
+  if (g_term_dirty) {
+    g_term_dirty = 0;
+    const ssize_t n = ::write(STDOUT_FILENO, kTeardown, sizeof(kTeardown) - 1);
+    (void)n;
+  }
+  sigprocmask(SIG_SETMASK, &old, nullptr);
+}
+
+void restore_terminal_from_stdio() {
+  std::fflush(stdout);
+  std::fflush(stderr);
+  restore_terminal();
+}
+
+void on_exit_restore() { restore_terminal_from_stdio(); }
 
 void on_winch(int) { g_winch_pending = 1; }
 
 void on_fatal_signal(int sig) {
-  restore_terminal();
+  // Default action before unblocking, so a nested delivery cannot re-enter.
   std::signal(sig, SIG_DFL);
+  restore_terminal();
   ::raise(sig);
 }
 
@@ -150,7 +173,12 @@ class StdioHost final : public quendor::HostPort {
     if (rows_ < 2) {
       rows_ = 2;
     }
-    std::fprintf(stdout, "\033[%d;%dr", 2, rows_);
+    if (cols_ < 1) {
+      cols_ = 1;
+    }
+    // New scroll region first so row 1 stays outside it, then erase and redraw the bar.
+    std::fprintf(stdout, "\033[%d;%dr\033[1;1H\033[2K", 2, rows_);
+    std::fflush(stdout);
     paint_status();
   }
 
@@ -165,8 +193,16 @@ class StdioHost final : public quendor::HostPort {
     }
     g_term_dirty = 1;
     screen_mode_ = true;
-    std::fprintf(stdout, "\033[%d;%dr\033[%d;1H", 2, rows_, 2);
+    // Alternate screen, clear it, then the scroll region under a fixed status row.
+    std::fprintf(stdout, "\033[?1049h\033[2J\033[H\033[%d;%dr\033[2;1H", 2, rows_);
     std::fflush(stdout);
+    paint_status();
+
+    static bool exit_hook = false;
+    if (!exit_hook) {
+      std::atexit(on_exit_restore);
+      exit_hook = true;
+    }
 
     struct sigaction sa;
     std::memset(&sa, 0, sizeof(sa));
@@ -178,6 +214,7 @@ class StdioHost final : public quendor::HostPort {
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
     sigaction(SIGHUP, &sa, nullptr);
+    sigaction(SIGQUIT, &sa, nullptr);
     return true;
   }
 
@@ -346,7 +383,7 @@ class StdioHost final : public quendor::HostPort {
 
   void fatal(const std::string& message) override {
     screen_mode_ = false;
-    restore_terminal();
+    restore_terminal_from_stdio();
     std::fprintf(stderr, "quendor: fatal: %s\n", message.c_str());
   }
 
@@ -437,7 +474,7 @@ int main(int argc, char** argv) {
 
   host.enter_screen();
   struct TermGuard {
-    ~TermGuard() { restore_terminal(); }
+    ~TermGuard() { restore_terminal_from_stdio(); }
   } guard;
 
   for (;;) {

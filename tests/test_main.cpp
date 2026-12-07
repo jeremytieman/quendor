@@ -977,6 +977,8 @@ void test_restart_preserves_flags2() {
 
 }  // namespace
 
+int run_tui_screen_tests();
+
 int main() {
   test_ztext_hello_words();
   test_ztext_v1_shift_lock_path();
@@ -1000,6 +1002,7 @@ int main() {
   test_restart_preserves_flags2();
   test_cmem_runs_and_trailing_zeros();
   test_quetzal_roundtrip_pad_and_corrupt();
+  g_failures += run_tui_screen_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
