@@ -639,4 +639,123 @@ std::vector<Byte> make_call_locals_v3() {
   return m;
 }
 
+void prepare_score_game(std::vector<Byte>& m) {
+  write8(m, kTextBuf, 60);
+  write8(m, kParseBuf, 4);
+  write16(m, kGlobals, 1);
+  write16(m, kGlobals + 2, 10);
+  write16(m, kGlobals + 4, 5);
+}
+
+void emit_sread_bufs(std::vector<Byte>& m, Address& pc) {
+  write8(m, pc++, 0xE4);
+  write8(m, pc++, 0x0F);
+  write16(m, pc, static_cast<Word>(kTextBuf));
+  pc += 2;
+  write16(m, pc, static_cast<Word>(kParseBuf));
+  pc += 2;
+}
+
+void emit_print_text(std::vector<Byte>& m, Address& pc, const char* text) {
+  write8(m, pc++, 0xB2);
+  for (Word w : encode_ztext_v3(text)) {
+    write16(m, pc, w);
+    pc += 2;
+  }
+}
+
+std::vector<Byte> make_score_probe_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  // Select stream 4 before the first sread so a leaked probe line would be logged.
+  write8(m, pc++, 0xF3);
+  write8(m, pc++, 0x7F);
+  write8(m, pc++, 4);
+  emit_sread_bufs(m, pc);
+  emit_print_text(m, pc, "Your score is ten out of a possible ");
+  write8(m, pc++, 0xE6);  // print_num 400
+  write8(m, pc++, 0x3F);
+  write16(m, pc, 400);
+  pc += 2;
+  write8(m, pc++, 0xBB);  // new_line
+  emit_sread_bufs(m, pc);
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_nomatch_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  emit_print_text(m, pc, "You have some points.");
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_loop_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  // jump -1: lands back on this instruction.
+  write8(m, pc++, 0x8C);
+  write16(m, pc, 0xFFFF);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_quit_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_save_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  write8(m, pc++, 0xB5);
+  write8(m, pc++, 0xC3);
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_fatal_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  write8(m, pc++, 0x17);
+  write8(m, pc++, 0x01);
+  write8(m, pc++, 0x00);
+  finalize(m);
+  return m;
+}
+
+std::vector<Byte> make_score_probe_rng_v3() {
+  auto m = make_v3_shell();
+  prepare_score_game(m);
+  Address pc = kCode;
+  emit_sread_bufs(m, pc);
+  emit_random_large(m, pc, 100, 19);  // G03
+  emit_print_text(m, pc, "out of a possible ");
+  write8(m, pc++, 0xE6);
+  write8(m, pc++, 0x3F);
+  write16(m, pc, 400);
+  pc += 2;
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
 }  // namespace quendor::test

@@ -1,14 +1,20 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 namespace quendor {
 
-/// "Score: N   Moves: M". No maximum: the V3 header does not carry one.
-[[nodiscard]] std::string format_score_moves(int score, unsigned moves);
+/// "Score: N/MAX   Moves: M" when max_score is set, otherwise "Score: N   Moves: M".
+[[nodiscard]] std::string format_score_moves(int score, unsigned moves,
+                                            std::optional<int> max_score = std::nullopt);
 
 /// "Time: " plus the clock text the status line already used.
 [[nodiscard]] std::string format_time_status(const std::string& clock);
+
+/// Find a maximum score in captured `score` output.
+/// Prefers "out of a possible N", then "of a possible N". Case-insensitive.
+[[nodiscard]] std::optional<int> parse_possible_score(const std::string& text);
 
 /// One status row of `cols` characters. The location is shortened first
 /// (with an ellipsis when there is room for one). The right-hand labels are

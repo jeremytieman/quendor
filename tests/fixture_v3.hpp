@@ -73,4 +73,25 @@ namespace quendor::test {
 /// call 0 -> G00; call routine (local init 0x42) -> G01; call with arg 7 -> G02.
 [[nodiscard]] std::vector<Byte> make_call_locals_v3();
 
+/// sread, print "out of a possible 400", sread, quit. G01=10, G02=5, object "box".
+[[nodiscard]] std::vector<Byte> make_score_probe_v3();
+
+/// sread, print a line with no maximum, quit.
+[[nodiscard]] std::vector<Byte> make_score_probe_nomatch_v3();
+
+/// sread then an infinite jump. The probe hits its instruction budget.
+[[nodiscard]] std::vector<Byte> make_score_probe_loop_v3();
+
+/// sread then quit.
+[[nodiscard]] std::vector<Byte> make_score_probe_quit_v3();
+
+/// sread, save (branch over quit), quit.
+[[nodiscard]] std::vector<Byte> make_score_probe_save_v3();
+
+/// sread, divide by zero.
+[[nodiscard]] std::vector<Byte> make_score_probe_fatal_v3();
+
+/// sread, random 100 -> G03, print the possible-score phrase, quit.
+[[nodiscard]] std::vector<Byte> make_score_probe_rng_v3();
+
 }  // namespace quendor::test

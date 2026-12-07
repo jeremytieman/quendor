@@ -1255,6 +1255,123 @@ void test_object_tree_attrs_and_signed() {
   expect(g(call_vm, 2) == 7, "a supplied argument replaces the initial local");
 }
 
+std::vector<quendor::Byte> memory_bytes(const quendor::Vm& vm) {
+  return std::vector<quendor::Byte>(vm.memory().data(), vm.memory().data() + vm.memory().size());
+}
+
+int count_substr(const std::string& hay, const std::string& needle) {
+  int n = 0;
+  for (std::size_t at = 0; (at = hay.find(needle, at)) != std::string::npos; at += needle.size()) {
+    ++n;
+  }
+  return n;
+}
+
+void test_score_probe() {
+  const auto parsed = quendor::parse_possible_score("Your score is 10 OUT OF A POSSIBLE 400, in 5 moves.");
+  expect(parsed.has_value() && *parsed == 400, "parse prefers out of a possible");
+  const auto fallback = quendor::parse_possible_score("Score: 3 of a possible 50.");
+  expect(fallback.has_value() && *fallback == 50, "parse falls back to of a possible");
+  expect(!quendor::parse_possible_score("You have some points.").has_value(),
+         "parse misses a line with no maximum");
+  expect(quendor::format_score_moves(10, 5, 400) == "Score: 10/400   Moves: 5",
+         "score status includes the probed maximum");
+
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_score_probe_v3(), &err), "score probe load");
+  vm.memory().write16(0x10, 1);
+  vm.seed_random(12345);
+  const auto mem_before = memory_bytes(vm);
+  const auto rng_before = vm.rng_fingerprint();
+  expect(vm.run(1000) == quendor::RunState::NeedInput, "probe stops at the real prompt");
+  expect(vm.score_probe_count() == 1, "score game probes once");
+  expect(host.buffer.empty(), "probe text never reaches the screen");
+  expect(host.transcript.empty(), "probe text never reaches the transcript");
+  expect(host.input_script.empty(), "probe command never reaches stream 4");
+  expect(host.status_right == "Score: 10/400   Moves: 5", "status shows the parsed maximum");
+  expect(memory_bytes(vm) == mem_before, "memory matches the snapshot");
+  expect(vm.memory().read8(0x0441) == 0, "parse buffer was restored");
+  expect(vm.memory().read8(0x0401) == 0, "text buffer was restored");
+  expect(vm.pc() == 0x04C9, "pc is still the instruction after sread");
+  expect(vm.stack().frame_count() == 0 && vm.stack().eval_depth() == 0, "stack was restored");
+  expect(vm.rng_fingerprint() == rng_before, "rng was restored");
+  expect(vm.last_error().empty(), "probe left no error");
+  expect(vm.state() == quendor::RunState::NeedInput, "probe did not quit the machine");
+
+  vm.restart();
+  expect(vm.run(1000) == quendor::RunState::NeedInput, "restart reaches the prompt again");
+  expect(vm.score_probe_count() == 1, "restart reuses the cached maximum");
+  expect(host.status_right == "Score: 10/400   Moves: 5", "restart still shows the maximum");
+  expect(host.buffer.empty() && host.transcript.empty() && host.input_script.empty(),
+         "restart did not replay the probe");
+
+  quendor::StringHost played_host;
+  quendor::Vm played(played_host);
+  expect(played.load(quendor::test::make_score_probe_v3(), &err), "played score probe load");
+  played.memory().write16(0x10, 1);
+  played_host.input_queue.push_back("look");
+  expect(played.run(1000) == quendor::RunState::NeedInput, "real input reaches the next prompt");
+  expect(played.score_probe_count() == 1, "the second sread does not probe again");
+  expect(count_substr(played_host.buffer, "out of a possible") == 1, "the phrase is printed once");
+  expect(played_host.transcript.find("look\n") != std::string::npos &&
+             played_host.transcript.rfind("score\n", 0) != 0 &&
+             played_host.transcript.find("\nscore\n") == std::string::npos,
+         "transcript records the real line only");
+  expect(played_host.input_script.find("score") == std::string::npos &&
+             played_host.input_script.find("look") != std::string::npos,
+         "command log records the real line only");
+  expect(played_host.status_right == "Score: 10/400   Moves: 5", "cached maximum stays on the status line");
+
+  auto no_max = [&](const std::vector<quendor::Byte>& story, const char* name) {
+    quendor::StringHost h;
+    quendor::Vm v(h);
+    expect(v.load(story, &err), name);
+    v.memory().write16(0x10, 1);
+    const auto before = memory_bytes(v);
+    expect(v.run(1000) == quendor::RunState::NeedInput, name);
+    expect(v.score_probe_count() == 1, name);
+    expect(h.status_right == "Score: 10   Moves: 5", name);
+    expect(h.buffer.find("[fatal]") == std::string::npos, name);
+    expect(h.transcript.find("score") == std::string::npos, name);
+    expect(h.input_script.find("score") == std::string::npos, name);
+    expect(h.save_slot.empty(), name);
+    expect(v.last_error().empty(), name);
+    expect(memory_bytes(v) == before, name);
+    expect(v.state() == quendor::RunState::NeedInput, name);
+  };
+  no_max(quendor::test::make_score_probe_nomatch_v3(), "no match shows no maximum");
+  no_max(quendor::test::make_score_probe_loop_v3(), "budget hit shows no maximum");
+  no_max(quendor::test::make_score_probe_quit_v3(), "quit inside the probe rolls back");
+  no_max(quendor::test::make_score_probe_save_v3(), "save inside the probe rolls back");
+  no_max(quendor::test::make_score_probe_fatal_v3(), "fatal inside the probe rolls back");
+
+  quendor::StringHost rng_host;
+  quendor::Vm rng_vm(rng_host);
+  expect(rng_vm.load(quendor::test::make_score_probe_rng_v3(), &err), "rng probe load");
+  rng_vm.seed_random(12345);
+  const auto rng_mem = memory_bytes(rng_vm);
+  const auto rng_fp = rng_vm.rng_fingerprint();
+  expect(rng_vm.run(1000) == quendor::RunState::NeedInput, "rng probe returns to the prompt");
+  expect(rng_host.status_right == "Score: 10/400   Moves: 5", "rng probe still parses the maximum");
+  expect(rng_vm.memory().read16(rng_vm.header().globals + 6) == 0, "random store was restored");
+  expect(memory_bytes(rng_vm) == rng_mem, "rng probe restored memory");
+  expect(rng_vm.rng_fingerprint() == rng_fp, "mt19937 state matches the snapshot");
+  expect(rng_host.buffer.empty(), "rng probe printed nothing");
+
+  auto timed_story = quendor::test::make_score_probe_v3();
+  timed_story[0x01] = 0x02;
+  quendor::StringHost time_host;
+  quendor::Vm time_vm(time_host);
+  expect(time_vm.load(timed_story, &err), "time game load");
+  expect(time_vm.run(1000) == quendor::RunState::NeedInput, "time game waits for input");
+  expect(time_vm.score_probe_count() == 0, "time games are not probed");
+  expect(time_host.buffer.empty(), "time game has not printed yet");
+  expect(time_host.status_right.find("Time:") == 0, "time game keeps the clock status");
+  expect(time_host.status_right.find('/') == std::string::npos, "time game has no score maximum");
+}
+
 }  // namespace
 
 int run_tui_screen_tests();
@@ -1287,6 +1404,7 @@ int main() {
   test_random_distribution();
   test_rng_seed_12345();
   test_object_tree_attrs_and_signed();
+  test_score_probe();
   g_failures += run_tui_screen_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
