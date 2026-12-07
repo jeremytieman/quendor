@@ -56,6 +56,10 @@ namespace quendor::test {
 /// Eight `random 4` results stored in G00..G07. No internal seed.
 [[nodiscard]] std::vector<Byte> make_random_draws_v3();
 
+/// Six `random 10` into G00..G05, then six `random 100` into G06..G11.
+/// No internal seed; pair with `seed_random(12345)`.
+[[nodiscard]] std::vector<Byte> make_random_fixed_v3();
+
 /// Seeds with random -5000, then counts `random G01` into a word histogram
 /// at $0100. G00 is the dec_chk counter (samples-1). G01 is the range.
 [[nodiscard]] std::vector<Byte> make_random_hist_v3();
