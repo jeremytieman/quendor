@@ -19,6 +19,8 @@
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
+#include "word_wrap.hpp"
+
 namespace {
 
 volatile sig_atomic_t g_winch_pending = 0;
@@ -78,6 +80,31 @@ class StdioHost final : public quendor::HostPort {
   int last_out_ = 0;
   std::string status_left_;
   std::string status_right_;
+  // Lower-window text only. Status and (when one exists) the upper window
+  // write around this buffer.
+  quendor::WordWrap lower_{[this] { return lower_width(); },
+                           [this](std::string_view bytes) {
+                             std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+                           }};
+
+  // Live terminal width, re-read on each wrap. A pipe has no size: 80 columns,
+  // including line mode with stdout not a tty.
+  int lower_width() {
+    if (screen_mode_) {
+      note_resize();
+    }
+    struct winsize ws;
+    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) {
+      cols_ = ws.ws_col;
+      if (ws.ws_row > 0) {
+        rows_ = ws.ws_row;
+      }
+      return ws.ws_col;
+    }
+    return 80;
+  }
+
+  void flush_text() { lower_.flush(); }
 
   void query_size() {
     struct winsize ws;
@@ -157,24 +184,16 @@ class StdioHost final : public quendor::HostPort {
     return true;
   }
 
-  void note_output(int ch) {
-    if (ch != 0) {
-      last_out_ = ch;
-    }
-  }
-
   void print_char(std::uint16_t zscii) override {
-    note_resize();
-    if (zscii == 13) {
-      std::fputc('\n', stdout);
-      note_output('\n');
-    } else if (zscii >= 32 && zscii < 127) {
-      std::fputc(static_cast<int>(zscii), stdout);
-      note_output(static_cast<int>(zscii));
-    } else if (zscii != 0) {
-      std::fputc('?', stdout);
-      note_output('?');
+    if (zscii == 0) {
+      return;
     }
+    if (zscii == 13) {
+      lower_.newline();
+    } else {
+      lower_.put(quendor::zscii_to_utf8(zscii));
+    }
+    last_out_ = lower_.last_visible();
   }
 
   void draw_status(const std::string& left, const std::string& right) override {
@@ -194,24 +213,22 @@ class StdioHost final : public quendor::HostPort {
     paint_status();
   }
 
-  void prompt_space() {
-    // Games often print ">" with no trailing space. Don't add one if they already did.
-    if (last_out_ == '>') {
-      std::fputc(' ', stdout);
-      last_out_ = ' ';
-    }
-  }
-
   bool read_line(std::string& out) override {
     out.clear();
     note_resize();
-    prompt_space();
+    // Flush before the prompt so wrapped text is visible, then keep "> ".
+    lower_.flush();
+    last_out_ = lower_.last_visible();
+    if (last_out_ == '>') {
+      lower_.put(" ");
+      lower_.flush();
+      last_out_ = lower_.last_visible();
+    }
     std::fflush(stdout);
     if (!screen_mode_) {
-      if (!std::getline(std::cin, out)) {
-        return false;
-      }
-      return true;
+      const bool ok = static_cast<bool>(std::getline(std::cin, out));
+      lower_.reset_column();
+      return ok;
     }
 
     std::string acc;
@@ -227,6 +244,7 @@ class StdioHost final : public quendor::HostPort {
         if (errno == EINTR) {
           continue;
         }
+        lower_.reset_column();
         return false;
       }
       const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
@@ -234,9 +252,11 @@ class StdioHost final : public quendor::HostPort {
         if (errno == EINTR) {
           continue;
         }
+        lower_.reset_column();
         return false;
       }
       if (n == 0) {
+        lower_.reset_column();
         if (acc.empty()) {
           return false;
         }
@@ -246,6 +266,7 @@ class StdioHost final : public quendor::HostPort {
       for (ssize_t i = 0; i < n; ++i) {
         const char ch = buf[i];
         if (ch == '\n') {
+          lower_.reset_column();
           out = std::move(acc);
           return true;
         }
@@ -327,15 +348,18 @@ class StdioHost final : public quendor::HostPort {
   }
 
   void fatal(const std::string& message) override {
+    lower_.flush();
     screen_mode_ = false;
     restore_terminal_from_stdio();
     std::fprintf(stderr, "quendor: fatal: %s\n", message.c_str());
   }
 
   void diagnostic(const std::string& message) override {
+    lower_.flush();
     if (screen_mode_) {
       std::fprintf(stdout, "\n[%s]\n", message.c_str());
       std::fflush(stdout);
+      lower_.reset_column();
       last_out_ = '\n';
     } else {
       std::fprintf(stderr, "quendor: %s\n", message.c_str());
@@ -434,6 +458,7 @@ int main(int argc, char** argv) {
 
   for (;;) {
     const auto st = vm.run();
+    host.flush_text();
     std::fflush(stdout);
     if (st == quendor::RunState::NeedInput) {
       std::string line;

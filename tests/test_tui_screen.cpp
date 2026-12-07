@@ -1,4 +1,5 @@
 #include "fixture_v3.hpp"
+#include "word_wrap.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -177,7 +178,110 @@ std::string run_tui(const char* const* argv, int signal_after_enter, int* status
 
 }  // namespace
 
+void feed(quendor::WordWrap& wrap, const std::string& text) {
+  for (std::size_t i = 0; i < text.size();) {
+    const auto c = static_cast<unsigned char>(text[i]);
+    if (c == '\n') {
+      wrap.newline();
+      ++i;
+      continue;
+    }
+    std::size_t n = 1;
+    if ((c & 0xE0) == 0xC0) {
+      n = 2;
+    } else if ((c & 0xF0) == 0xE0) {
+      n = 3;
+    } else if ((c & 0xF8) == 0xF0) {
+      n = 4;
+    }
+    if (i + n > text.size()) {
+      n = text.size() - i;
+    }
+    wrap.put(std::string_view(text).substr(i, n));
+    i += n;
+  }
+}
+
 int run_tui_screen_tests() {
+  {
+    std::string out;
+    int width = 10;
+    quendor::WordWrap wrap([&] { return width; }, [&](std::string_view s) { out.append(s); });
+    feed(wrap, "hello world");
+    wrap.newline();
+    expect(out == "hello\nworld\n", "wrap at the last space before the width");
+
+    out.clear();
+    width = 4;
+    feed(wrap, "abcdefghij");
+    wrap.newline();
+    expect(out == "abcd\nefgh\nij\n", "a word longer than the width is hard-broken");
+
+    out.clear();
+    width = 20;
+    feed(wrap, "one two\nthree");
+    wrap.newline();
+    expect(out == "one two\nthree\n", "explicit newlines are kept");
+
+    out.clear();
+    width = 40;
+    int reads = 0;
+    quendor::WordWrap live(
+        [&] {
+          ++reads;
+          return width;
+        },
+        [&](std::string_view s) { out.append(s); });
+    feed(live, "hello ");
+    const int before = reads;
+    width = 8;
+    feed(live, "world!");
+    live.newline();
+    expect(before > 0 && reads > before, "width is read again when the line wraps");
+    expect(out == "hello\nworld!\n", "a narrower width takes effect before the next word");
+
+    out.clear();
+    width = 40;
+    quendor::WordWrap prompt([&] { return width; }, [&](std::string_view s) { out.append(s); });
+    feed(prompt, "What now?>");
+    prompt.flush();
+    expect(prompt.last_visible() == '>', "flush leaves the prompt character visible");
+    if (prompt.last_visible() == '>') {
+      prompt.put(" ");
+      prompt.flush();
+    }
+    expect(out == "What now?> ", "prompt space follows >");
+    prompt.reset_column();
+    out.clear();
+    width = 10;
+    feed(prompt, "abcdefghij klmnop");
+    prompt.newline();
+    expect(out == "abcdefghij\nklmnop\n", "input ends the line so the next text starts at column 0");
+
+    out.clear();
+    width = 8;
+    quendor::WordWrap styled([&] { return width; }, [&](std::string_view s) { out.append(s); });
+    feed(styled, "Hello ");
+    styled.style("\033[1m");
+    feed(styled, "world");
+    styled.style("\033[11m");
+    feed(styled, "s");
+    styled.newline();
+    expect(out == "Hello\n\033[1mworld\033[11ms\n", "style and fixed-width stay mid-line and take no columns");
+
+    out.clear();
+    width = 3;
+    quendor::WordWrap utf([&] { return width; }, [&](std::string_view s) { out.append(s); });
+    utf.put("a");
+    utf.put(quendor::zscii_to_utf8(155));
+    utf.put("b");
+    utf.put("c");
+    utf.newline();
+    const std::string ae = quendor::zscii_to_utf8(155);
+    expect(ae.size() == 2, "ZSCII a-diaeresis is two UTF-8 bytes");
+    expect(out == "a" + ae + "b\nc\n", "a multibyte character counts as one column");
+  }
+
 #ifdef QUENDOR_TUI_PATH
   constexpr const char* kEnter = "\033[?1049h\033[2J\033[H\033[2;24r\033[2;1H";
   constexpr const char* kTeardown = "\033[r\033[0m\033[?25h\033[?1049l";
