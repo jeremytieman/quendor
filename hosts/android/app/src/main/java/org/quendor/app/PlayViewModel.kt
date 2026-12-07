@@ -150,8 +150,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                     Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
             } catch (_: Exception) {
-                dest.writeBytes(data)
                 tmp.delete()
+                future.complete(false)
+                return
             }
             lastSaveName = safe
             prefs.edit().putString(PREF_SAVE, safe).apply()
