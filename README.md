@@ -30,9 +30,29 @@ ctest --test-dir build --output-on-failure
 
 Requires CMake 3.16+ and a C++17 compiler. Optional: `-DQUENDOR_ENABLE_SANITIZERS=ON`.
 
-CI workflow template: [`ci/workflows/ci.yml`](ci/workflows/ci.yml) (copy into `.github/workflows/` — see [`ci/README.md`](ci/README.md)).
+CI workflow template: [`ci/workflows/ci.yml`](ci/workflows/ci.yml) (copy into `.github/workflows/` — see [`ci/README.md`](ci/README.md)). The `build-android` job produces the sideload APK.
 
 Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
+
+## Android
+
+The text MVP is a debug-signed APK. It is not published on Google Play. Install it on a phone (including GrapheneOS) by sideloading.
+
+1. Open the GitHub Actions run for the commit you want. The job is **build-android**.
+2. Download the artifact named **quendor-android-debug**.
+3. Unzip it. The file inside is `app-debug.apk`.
+4. Install it.
+   - From a computer: `adb uninstall org.quendor.app` if an older copy is present, then `adb install app-debug.apk`.
+   - On the phone: copy the APK across and open it. Allow that app to install unknown apps if Android asks.
+5. Open Quendor and tap **Open**. Pick your own story file. The app does not include any games. In-game save and restore ask for a name and keep Quetzal files in the app's private storage.
+
+### Signing
+
+The APK is signed with the standard Android debug keystore (`~/.android/debug.keystore`). Nothing secret is committed. The Android Gradle Plugin creates that keystore on the machine that builds, including a GitHub-hosted runner that does not already have one. A different debug key cannot update an installed copy. Uninstall Quendor, then install the new APK. A debug keystore generated deterministically in CI is not used.
+
+### Limits of this build
+
+The screen is a scrolling transcript, a status line, and line input. There is no timed input, sound, or graphics. The story view wraps on the screen width; a game that sets the fixed-pitch flag is shown in a monospace font. See [decision 0003](docs/decisions/0003-android-text-view.md) and [decision 0004](docs/decisions/0004-android-quetzal-files.md).
 
 ## Hard rules
 
@@ -43,7 +63,7 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 ## Status
 
-**P3 (this branch):** Quetzal 1.4 IFZS save/restore (`IFhd` / `CMem|UMem` / `Stks`), V3 `save`/`restore`/`restart`/`verify`, Flags2 bits 0–1 preserved across restore/restart, HostPort file hooks, linux-tui `--save-file` / prompt, self-tests for `catch` cookies (= frame count) and non-V6 dummy oldest frame. Stacked on P2 I/O+parse.
+**Android text MVP:** the shared core links into `hosts/android` (Kotlin, minSdk 26, no Play Services). Open a story with the system file picker, play in a scrolling transcript with a status line, and save or restore through Quetzal. Linux TUI through P3 (Quetzal, status, the hidden score probe) is unchanged.
 
 ## License
 
