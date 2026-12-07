@@ -312,4 +312,41 @@ std::vector<Byte> make_save_in_call_v3() {
   return m;
 }
 
+std::vector<Byte> make_restore_v3() {
+  auto m = make_v3_shell();
+  Address pc = kCode;
+  // restore; branch on true over the failure path. Branch byte is kCode+1
+  // (0x04C1) — tests that resume a save into this story depend on that.
+  write8(m, pc++, 0xB6);
+  // Two-byte branch (bit 6 clear) so the offset is not limited to 63.
+  const Address branch_byte = pc;
+  write8(m, pc++, 0);
+  write8(m, pc++, 0);
+  const Address fail_at = pc;
+
+  write8(m, pc++, 0xB2);
+  const auto nword = encode_ztext_v3("N");
+  for (Word w : nword) {
+    write16(m, pc, w);
+    pc += 2;
+  }
+  write8(m, pc++, 0xBA);
+
+  const Address success_at = pc;
+  const int delta = static_cast<int>(success_at - fail_at);
+  const int offset = delta + 2;  // pc = next_pc + offset - 2
+  write8(m, branch_byte, static_cast<Byte>(0x80 | ((offset >> 8) & 0x3F)));
+  write8(m, branch_byte + 1, static_cast<Byte>(offset & 0xFF));
+
+  write8(m, pc++, 0xB2);
+  const auto yword = encode_ztext_v3("Y");
+  for (Word w : yword) {
+    write16(m, pc, w);
+    pc += 2;
+  }
+  write8(m, pc++, 0xBA);
+  finalize(m);
+  return m;
+}
+
 }  // namespace quendor::test

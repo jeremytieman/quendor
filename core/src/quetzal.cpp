@@ -75,28 +75,36 @@ void write_pc24(std::vector<Byte>& out, Address pc) {
 }  // namespace
 
 std::vector<Byte> encode_cmem(const Byte* dynamic, const Byte* original, Address len) {
+  // Quetzal: trailing zeros in the XOR'd dynamic image may be omitted.
+  // Drop them up front. Stripping encoded pairs from the tail is wrong: a
+  // run-length byte of 0 (a single unchanged byte) looks like a run marker
+  // and the strip leaves a lone 0 with no count ("CMem incomplete zero-run").
+  Address end = len;
+  while (end > 0 && static_cast<Byte>(dynamic[end - 1] ^ original[end - 1]) == 0) {
+    --end;
+  }
+
   std::vector<Byte> out;
-  out.reserve(len / 2 + 8);
+  out.reserve(static_cast<std::size_t>(end) / 2 + 8);
   Address i = 0;
-  while (i < len) {
+  while (i < end) {
     const Byte x = static_cast<Byte>(dynamic[i] ^ original[i]);
     if (x != 0) {
       out.push_back(x);
       ++i;
       continue;
     }
+    // A count byte stores n-1, so one run is at most 256 zeros. Longer
+    // runs are split. `end` lands on a nonzero byte, so a run never stops
+    // exactly at `end` without a following literal.
     Address run = 0;
-    while (i + run < len && run < 256 &&
+    while (i + run < end && run < 256 &&
            static_cast<Byte>(dynamic[i + run] ^ original[i + run]) == 0) {
       ++run;
     }
     out.push_back(0);
     out.push_back(static_cast<Byte>(run - 1));
     i += run;
-  }
-  while (out.size() >= 2 && out[out.size() - 2] == 0) {
-    out.pop_back();
-    out.pop_back();
   }
   return out;
 }
@@ -154,20 +162,27 @@ std::vector<Byte> encode_stks_body(const Stack& stack, ZVersion version) {
   return body;
 }
 
-bool apply_quetzal_stacks(Stack& stack, const std::vector<Byte>& stks_data, ZVersion version,
-                          std::string* error_out) {
-  std::vector<CallFrame> frames;
-  std::vector<Word> eval;
+bool decode_quetzal_stacks(const std::vector<Byte>& stks_data, ZVersion version,
+                           std::vector<CallFrame>& frames, std::vector<Word>& eval,
+                           std::string* error_out) {
+  frames.clear();
+  eval.clear();
   const bool expect_dummy = (version != ZVersion::V6);
   std::size_t off = 0;
   bool first = true;
 
+  auto fail = [&](const char* msg) {
+    frames.clear();
+    eval.clear();
+    if (error_out) {
+      *error_out = msg;
+    }
+    return false;
+  };
+
   while (off < stks_data.size()) {
-    if (off + 8 > stks_data.size()) {
-      if (error_out) {
-        *error_out = "Stks truncated frame header";
-      }
-      return false;
+    if (stks_data.size() - off < 8) {
+      return fail("Stks truncated frame header");
     }
     const Address ret_pc = read_pc24(&stks_data[off]);
     const Byte flags = stks_data[off + 3];
@@ -180,11 +195,8 @@ bool apply_quetzal_stacks(Stack& stack, const std::vector<Byte>& stks_data, ZVer
 
     const std::size_t need =
         static_cast<std::size_t>(num_locals) * 2u + static_cast<std::size_t>(eval_n) * 2u;
-    if (off + need > stks_data.size()) {
-      if (error_out) {
-        *error_out = "Stks truncated frame body";
-      }
-      return false;
+    if (need > stks_data.size() - off) {
+      return fail("Stks truncated frame body");
     }
 
     CallFrame frame;
@@ -221,71 +233,84 @@ bool apply_quetzal_stacks(Stack& stack, const std::vector<Byte>& stks_data, ZVer
   }
 
   if (expect_dummy && first) {
-    if (error_out) {
-      *error_out = "Stks missing dummy oldest frame";
-    }
+    return fail("Stks missing dummy oldest frame");
+  }
+  return true;
+}
+
+bool apply_quetzal_stacks(Stack& stack, const std::vector<Byte>& stks_data, ZVersion version,
+                          std::string* error_out) {
+  std::vector<CallFrame> frames;
+  std::vector<Word> eval;
+  if (!decode_quetzal_stacks(stks_data, version, frames, eval, error_out)) {
     return false;
   }
-
   stack.load_state(std::move(frames), std::move(eval));
+  return true;
+}
+
+bool decode_quetzal_dynamic(const QuetzalSave& save, const Byte* original, Address dyn_len,
+                            std::vector<Byte>& out, std::string* error_out) {
+  out.clear();
+  auto fail = [&](const char* msg) {
+    out.clear();
+    if (error_out) {
+      *error_out = msg;
+    }
+    return false;
+  };
+  if (dyn_len == 0 || !original) {
+    return fail("bad dynamic length for Quetzal memory apply");
+  }
+  if (!save.used_cmem) {
+    if (save.mem_chunk.size() != dyn_len) {
+      return fail("UMem length mismatch");
+    }
+    out = save.mem_chunk;
+    return true;
+  }
+
+  out.assign(original, original + dyn_len);
+  Address di = 0;
+  std::size_t ei = 0;
+  const auto& enc = save.mem_chunk;
+  while (ei < enc.size()) {
+    const Byte b = enc[ei++];
+    if (b != 0) {
+      if (di >= dyn_len) {
+        return fail("CMem decoded longer than dynamic memory");
+      }
+      out[di] = static_cast<Byte>(out[di] ^ b);
+      ++di;
+      continue;
+    }
+    if (ei >= enc.size()) {
+      return fail("CMem incomplete zero-run");
+    }
+    const Byte n = enc[ei++];
+    const Address zeros = static_cast<Address>(n) + 1;
+    if (di > dyn_len || zeros > dyn_len - di) {
+      return fail("CMem zero-run past dynamic end");
+    }
+    di += zeros;
+  }
   return true;
 }
 
 bool apply_quetzal_memory(Memory& mem, const QuetzalSave& save, const Byte* original,
                           Address dyn_len, std::string* error_out) {
-  if (dyn_len == 0 || dyn_len > mem.size() || !original) {
+  if (dyn_len > mem.size()) {
     if (error_out) {
       *error_out = "bad dynamic length for Quetzal memory apply";
     }
     return false;
   }
-  if (save.used_cmem) {
-    for (Address a = 0; a < dyn_len; ++a) {
-      mem.write8(a, original[a]);
-    }
-    Address di = 0;
-    std::size_t ei = 0;
-    const auto& enc = save.mem_chunk;
-    while (ei < enc.size()) {
-      const Byte b = enc[ei++];
-      if (b != 0) {
-        if (di >= dyn_len) {
-          if (error_out) {
-            *error_out = "CMem decoded longer than dynamic memory";
-          }
-          return false;
-        }
-        mem.write8(di, static_cast<Byte>(mem.read8(di) ^ b));
-        ++di;
-        continue;
-      }
-      if (ei >= enc.size()) {
-        if (error_out) {
-          *error_out = "CMem incomplete zero-run";
-        }
-        return false;
-      }
-      const Byte n = enc[ei++];
-      const Address zeros = static_cast<Address>(n) + 1;
-      if (di + zeros > dyn_len) {
-        if (error_out) {
-          *error_out = "CMem zero-run past dynamic end";
-        }
-        return false;
-      }
-      di += zeros;
-    }
-    return true;
-  }
-
-  if (save.mem_chunk.size() != dyn_len) {
-    if (error_out) {
-      *error_out = "UMem length mismatch";
-    }
+  std::vector<Byte> dyn;
+  if (!decode_quetzal_dynamic(save, original, dyn_len, dyn, error_out)) {
     return false;
   }
   for (Address a = 0; a < dyn_len; ++a) {
-    mem.write8(a, save.mem_chunk[a]);
+    mem.write8(a, dyn[a]);
   }
   return true;
 }
@@ -344,7 +369,8 @@ QuetzalDecodeResult decode_quetzal(const std::vector<Byte>& data) {
     return r;
   }
   const std::uint32_t form_len = read_be32(data.data() + 4);
-  if (static_cast<std::size_t>(8 + form_len) > data.size()) {
+  // Compare in size_t so a huge declared length cannot wrap the sum.
+  if (static_cast<std::size_t>(form_len) > data.size() - 8) {
     r.error = "FORM length past EOF";
     return r;
   }
@@ -363,7 +389,11 @@ QuetzalDecodeResult decode_quetzal(const std::vector<Byte>& data) {
     const char* id = reinterpret_cast<const char*>(data.data() + off);
     const std::uint32_t clen = read_be32(data.data() + off + 4);
     off += 8;
-    if (off + clen > data.size() || off + clen > end) {
+    // Payload is exactly `clen` bytes. An odd length is followed by a pad
+    // byte that is NOT part of the chunk (a pad of 0 must not be fed to CMem
+    // or it becomes a zero-run with no count).
+    if (static_cast<std::size_t>(clen) > data.size() - off ||
+        static_cast<std::size_t>(clen) > end - off) {
       r.error = "chunk past EOF";
       return r;
     }
@@ -398,9 +428,9 @@ QuetzalDecodeResult decode_quetzal(const std::vector<Byte>& data) {
         got_stks = true;
       }
     }
-    off += clen;
-    if (clen & 1u) {
-      ++off;
+    off += static_cast<std::size_t>(clen);
+    if ((clen & 1u) != 0 && off < end && off < data.size()) {
+      ++off;  // skip IFF pad; not payload
     }
   }
 

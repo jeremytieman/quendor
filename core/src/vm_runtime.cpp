@@ -610,74 +610,203 @@ void Vm::do_save(const Instruction& insn) {
   }
 }
 
-void Vm::do_restore(const Instruction& insn) {
+void Vm::restore_soft_fail(const Instruction& insn, const std::string& why) {
+  if (!why.empty()) {
+    host_.diagnostic(why);
+  }
   const int ver = static_cast<int>(header_.version);
-  std::vector<Byte> blob;
-  if (!host_.restore_quetzal(blob)) {
-    if (ver <= 3) {
-      do_branch(insn, false);
-    } else if (insn.has_store) {
-      do_store(insn.store_var, 0);
-    }
-    return;
-  }
-
-  const QuetzalDecodeResult dec = decode_quetzal(blob);
-  if (!dec.ok) {
-    if (ver <= 3) {
-      do_branch(insn, false);
-    } else if (insn.has_store) {
-      do_store(insn.store_var, 0);
-    }
-    return;
-  }
-
-  // Association check
-  if (dec.save.release != header_.release || dec.save.checksum != header_.checksum ||
-      std::memcmp(dec.save.serial, header_.serial, 6) != 0) {
-    if (ver <= 3) {
-      do_branch(insn, false);
-    } else if (insn.has_store) {
-      do_store(insn.store_var, 0);
-    }
-    return;
-  }
-
-  Word preserve = 0;
-  if (mem_.size() >= 0x12) {
-    preserve = static_cast<Word>(mem_.read16(0x10) & 0x0003);
-  }
-
-  std::string err;
-  if (!apply_quetzal_memory(mem_, dec.save, story_image_.data(), header_.static_memory, &err)) {
-    fail(err.empty() ? "restore memory apply failed" : err);
-    return;
-  }
-  if (!apply_quetzal_stacks(stack_, dec.save.stks_chunk, header_.version, &err)) {
-    fail(err.empty() ? "restore stacks apply failed" : err);
-    return;
-  }
-
-  if (mem_.size() >= 0x12) {
-    Word f = mem_.read16(0x10);
-    f = static_cast<Word>((f & ~static_cast<Word>(0x0003)) | preserve);
-    mem_.write16(0x10, f);
-  }
-  apply_rst_header_fields();
-  header_ = parse_header(mem_);
-  objects_.reset(&mem_, &header_);
-  pending_sread_ = false;
-  stream3_.clear();
-  state_ = RunState::Running;
-
-  // Resume as successful save: branch/store at IFhd PC.
   if (ver <= 3) {
-    apply_branch_bytes(dec.save.resume_pc, true);
-  } else {
-    // V4+: store 2 (restored) into the store variable at resume_pc.
-    const Byte store_var = mem_.read8(dec.save.resume_pc);
-    pc_ = dec.save.resume_pc + 1;
-    do_store(store_var, 2);
+    if (insn.has_branch) {
+      do_branch(insn, false);
+    }
+  } else if (insn.has_store) {
+    do_store(insn.store_var, 0);
+  }
+}
+
+void Vm::do_restore(const Instruction& insn) {
+  // Any failure here must branch/store false and leave the machine as it was.
+  // fatal() is not reachable from restore input.
+  try {
+    const int ver = static_cast<int>(header_.version);
+    std::vector<Byte> blob;
+    if (!host_.restore_quetzal(blob)) {
+      restore_soft_fail(insn, "");
+      return;
+    }
+
+    const QuetzalDecodeResult dec = decode_quetzal(blob);
+    if (!dec.ok) {
+      restore_soft_fail(insn, dec.error.empty() ? "restore: not a Quetzal save" : "restore: " + dec.error);
+      return;
+    }
+
+    if (dec.save.release != header_.release || dec.save.checksum != header_.checksum ||
+        std::memcmp(dec.save.serial, header_.serial, 6) != 0) {
+      restore_soft_fail(insn, "restore: story mismatch");
+      return;
+    }
+
+    const Address dyn_len = header_.static_memory;
+    if (dyn_len == 0 || dyn_len > mem_.size() || story_image_.size() < dyn_len) {
+      restore_soft_fail(insn, "restore: bad dynamic length");
+      return;
+    }
+
+    std::string err;
+    std::vector<Byte> dyn;
+    if (!decode_quetzal_dynamic(dec.save, story_image_.data(), dyn_len, dyn, &err)) {
+      restore_soft_fail(insn, err.empty() ? "restore: bad memory chunk" : "restore: " + err);
+      return;
+    }
+    if (dyn.size() != dyn_len || dyn.size() < 64 || dyn[0] < 1 || dyn[0] > 8) {
+      restore_soft_fail(insn, "restore: invalid header in save");
+      return;
+    }
+
+    std::vector<CallFrame> frames;
+    std::vector<Word> eval;
+    if (!decode_quetzal_stacks(dec.save.stks_chunk, header_.version, frames, eval, &err)) {
+      restore_soft_fail(insn, err.empty() ? "restore: bad stack chunk" : "restore: " + err);
+      return;
+    }
+
+    // Resume PC is checked against the bytes that will be in force after the
+    // dynamic image is installed (high memory is not part of the save).
+    auto byte_at = [&](Address addr) -> int {
+      if (addr < dyn.size()) {
+        return dyn[addr];
+      }
+      if (addr < mem_.size()) {
+        return mem_.read8(addr);
+      }
+      return -1;
+    };
+
+    const Address resume = dec.save.resume_pc;
+    if (ver <= 3) {
+      const int b1 = byte_at(resume);
+      if (b1 < 0) {
+        restore_soft_fail(insn, "restore: resume PC out of range");
+        return;
+      }
+      int offset = 0;
+      if ((b1 & 0x40) != 0) {
+        offset = b1 & 0x3F;
+      } else {
+        const int b2 = byte_at(resume + 1);
+        if (b2 < 0) {
+          restore_soft_fail(insn, "restore: resume PC out of range");
+          return;
+        }
+        offset = ((b1 & 0x3F) << 8) | b2;
+        if ((offset & 0x2000) != 0) {
+          offset |= ~0x3FFF;
+        }
+      }
+      // Offset 0/1 returns. do_return() calls fatal with an empty stack.
+      if ((offset == 0 || offset == 1) && frames.empty()) {
+        restore_soft_fail(insn, "restore: resume branch returns with empty stack");
+        return;
+      }
+    } else {
+      const int store_b = byte_at(resume);
+      if (store_b < 0) {
+        restore_soft_fail(insn, "restore: resume PC out of range");
+        return;
+      }
+      const Byte store_var = static_cast<Byte>(store_b);
+      if (store_var >= 1 && store_var <= 15) {
+        if (frames.empty() || store_var > frames.back().num_locals) {
+          restore_soft_fail(insn, "restore: store variable has no local");
+          return;
+        }
+      } else if (store_var >= 16) {
+        const Word globals = static_cast<Word>((static_cast<Word>(dyn[0x0C]) << 8) | dyn[0x0D]);
+        const Word static_mem = static_cast<Word>((static_cast<Word>(dyn[0x0E]) << 8) | dyn[0x0F]);
+        const Address addr = static_cast<Address>(globals) +
+                             static_cast<Address>(store_var - 16) * 2u;
+        if (addr + 1 >= mem_.size() || (static_mem != 0 && addr + 1 >= static_mem)) {
+          restore_soft_fail(insn, "restore: store variable out of range");
+          return;
+        }
+      }
+    }
+
+    Word preserve = 0;
+    if (mem_.size() >= 0x12) {
+      preserve = static_cast<Word>(mem_.read16(0x10) & 0x0003);
+    }
+
+    // Validated. Snapshot so a surprise throw during commit rolls back.
+    std::vector<Byte> old_dyn(dyn_len);
+    for (Address a = 0; a < dyn_len; ++a) {
+      old_dyn[a] = mem_.read8(a);
+    }
+    const std::vector<CallFrame> old_frames = stack_.frames();
+    const std::vector<Word> old_eval = stack_.eval_stack();
+    const StoryHeader old_header = header_;
+    const auto old_stream3 = stream3_;
+    const Address old_pc = pc_;
+    const RunState old_state = state_;
+    const bool old_pending = pending_sread_;
+    const Word old_pending_text = pending_text_;
+    const Word old_pending_parse = pending_parse_;
+    const bool old_stream1 = stream1_;
+    const bool old_stream4 = stream4_;
+
+    auto rollback = [&]() {
+      for (Address a = 0; a < dyn_len; ++a) {
+        mem_.write8(a, old_dyn[a]);
+      }
+      stack_.load_state(old_frames, old_eval);
+      header_ = old_header;
+      objects_.reset(&mem_, &header_);
+      stream3_ = old_stream3;
+      pc_ = old_pc;
+      state_ = old_state;
+      pending_sread_ = old_pending;
+      pending_text_ = old_pending_text;
+      pending_parse_ = old_pending_parse;
+      stream1_ = old_stream1;
+      stream4_ = old_stream4;
+    };
+
+    try {
+      for (Address a = 0; a < dyn_len; ++a) {
+        mem_.write8(a, dyn[a]);
+      }
+      if (mem_.size() >= 0x12) {
+        Word f = mem_.read16(0x10);
+        f = static_cast<Word>((f & ~static_cast<Word>(0x0003)) | preserve);
+        mem_.write16(0x10, f);
+      }
+      stack_.load_state(std::move(frames), std::move(eval));
+      apply_rst_header_fields();
+      header_ = parse_header(mem_);
+      objects_.reset(&mem_, &header_);
+      pending_sread_ = false;
+      stream3_.clear();
+      state_ = RunState::Running;
+
+      if (ver <= 3) {
+        apply_branch_bytes(resume, true);
+      } else {
+        const Byte store_var = mem_.read8(resume);
+        pc_ = resume + 1;
+        do_store(store_var, 2);
+      }
+    } catch (const std::exception& ex) {
+      rollback();
+      restore_soft_fail(insn, std::string("restore: ") + ex.what());
+    } catch (...) {
+      rollback();
+      restore_soft_fail(insn, "restore: failed");
+    }
+  } catch (const std::exception& ex) {
+    restore_soft_fail(insn, std::string("restore: ") + ex.what());
+  } catch (...) {
+    restore_soft_fail(insn, "restore: failed");
   }
 }
 
