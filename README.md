@@ -36,28 +36,28 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 ## Android
 
-The text MVP is a debug-signed APK. It is not published on Google Play. Install it on a phone (including GrapheneOS) by sideloading.
+The text MVP is sideloaded. It is not published on Google Play. Builds from this repository are signed with a stable release key, so a new APK installs over the previous one and keeps saved games and the in-progress session.
 
 1. Open the GitHub Actions run for the commit you want. The job is **build-android**.
 2. Download the artifact named **quendor-android-debug**.
 3. Unzip it. The file inside is `app-debug.apk`.
 4. Install it.
-   - From a computer: `adb uninstall org.quendor.app` if an older copy is present, then `adb install app-debug.apk`.
+   - From a computer: `adb install -r app-debug.apk`.
    - On the phone: copy the APK across and open it. Allow that app to install unknown apps if Android asks.
 5. Open Quendor and tap **Open**. Pick your own story file. The app does not include any games. In-game save and restore ask for a name and keep Quetzal files in the app's private storage.
 
-Uninstalling Quendor deletes every saved game and the in-progress session. A debug-key change forces that uninstall, so a new CI build can wipe a game that was in progress.
+An earlier CI build was signed with a debug key that changed between runners. Android refuses to update that install with the stable key. Uninstall it first (`adb uninstall org.quendor.app`), then install. That uninstall deletes every saved game and the in-progress session. After you are on the stable key, later builds update in place.
 
 ### Signing
 
-Without release secrets, the APK is signed with the standard Android debug keystore (`~/.android/debug.keystore`). Nothing secret is committed, and CI does not generate a keystore of its own. The Android Gradle Plugin creates the debug keystore on the machine that builds, including a GitHub-hosted runner that does not already have one. A different debug key cannot update an installed copy. Uninstall Quendor, then install the new APK. That uninstall deletes the private saves and the session. A debug keystore generated deterministically in CI is not used.
-
-If all four of these environment variables are set, the debug and release APKs are signed with that keystore instead. The build log says which one it used. No keystore is created or committed here; the owner has not put these secrets on the repository yet.
+`build-android` passes these repository secrets to Gradle:
 
 - `ANDROID_KEYSTORE_B64` — base64 of the keystore file
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
+
+When all four are set, the log says `Quendor signing: release keystore` and the next step prints the APK certificate SHA-256 from `apksigner`. A push or `workflow_dispatch` in this repository fails if any secret is missing. A pull request opened from this repository has the secrets too, so it signs with the same key. A pull request from a fork cannot read them and falls back to the debug keystore; the log says so. A local build does the same unless the four variables are set in the environment. No keystore is committed.
 
 ### Limits of this build
 
