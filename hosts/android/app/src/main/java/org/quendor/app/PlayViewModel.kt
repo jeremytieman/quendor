@@ -24,6 +24,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val statusLeft = MutableLiveData("")
     val statusRight = MutableLiveData("")
     val inputEnabled = MutableLiveData(false)
+
+    /** Set when the player closes the keyboard. Sending a command does not. */
+    private val imeHiddenByUser = MutableLiveData(false)
     val hasStory = MutableLiveData(false)
     val fixedPitch = MutableLiveData(false)
     val banner = MutableLiveData<String?>(null)
@@ -69,6 +72,14 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showBanner(message: String?) {
         banner.value = message
+    }
+
+    fun imeHiddenByUser(): Boolean = imeHiddenByUser.value == true
+
+    fun setImeHiddenByUser(hidden: Boolean) {
+        if (imeHiddenByUser.value != hidden) {
+            imeHiddenByUser.value = hidden
+        }
     }
 
     /** Read the document off the main thread, then start it if it is a V1–V3 story. */

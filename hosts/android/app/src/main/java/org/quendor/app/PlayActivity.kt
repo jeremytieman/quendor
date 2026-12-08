@@ -7,13 +7,15 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import org.quendor.app.databinding.ActivityPlayBinding
 
@@ -22,6 +24,7 @@ class PlayActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayBinding
     private var appliedSeq = -1L
     private var dialog: AlertDialog? = null
+    private var imeVisible = false
 
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
@@ -44,24 +47,34 @@ class PlayActivity : AppCompatActivity() {
             openStory.launch(arrayOf("*/*"))
         }
         binding.send.setOnClickListener { sendCommand() }
+        binding.command.setOnClickListener { playerAskedForKeyboard() }
         binding.command.setOnEditorActionListener { _, actionId, event ->
-            val enter = event != null &&
-                event.keyCode == KeyEvent.KEYCODE_ENTER &&
-                event.action == KeyEvent.ACTION_DOWN
-            if (actionId == EditorInfo.IME_ACTION_SEND ||
-                actionId == EditorInfo.IME_ACTION_DONE ||
-                enter
-            ) {
+            val consume = CommandInput.consumesEditorAction(
+                actionId,
+                event?.keyCode ?: KeyEvent.KEYCODE_UNKNOWN,
+                event?.action ?: KeyEvent.ACTION_UP,
+            )
+            if (consume) {
                 sendCommand()
-                true
-            } else {
-                false
             }
+            consume
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val nowVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            model.setImeHiddenByUser(
+                CommandInput.noteImeVisibility(imeVisible, nowVisible, model.imeHiddenByUser()),
+            )
+            imeVisible = nowVisible
+            if (nowVisible) {
+                binding.storyScroll.post { scrollIfNearEnd() }
+            }
+            ViewCompat.onApplyWindowInsets(view, insets)
         }
 
         model.transcript.observe(this) { edit ->
             if (edit != null) {
                 applyTranscript(edit)
+                keepCommandIme()
             }
         }
         model.statusLeft.observe(this) {
@@ -79,14 +92,11 @@ class PlayActivity : AppCompatActivity() {
             binding.inputBar.visibility = story
             binding.emptyState.visibility = empty
             updateStatusVisibility()
+            keepCommandIme()
         }
-        model.inputEnabled.observe(this) { enabled ->
-            val on = enabled == true
-            binding.command.isEnabled = on
-            binding.send.isEnabled = on
-            if (on) {
-                binding.command.requestFocus()
-            }
+        // The field stays enabled while the core runs. Disabling it dismisses the IME.
+        model.inputEnabled.observe(this) {
+            keepCommandIme()
         }
         model.fixedPitch.observe(this) { fixed ->
             binding.story.typeface = if (fixed) Typeface.MONOSPACE else Typeface.SANS_SERIF
@@ -106,6 +116,11 @@ class PlayActivity : AppCompatActivity() {
                 is PlayViewModel.Prompt.Restore -> showRestoreDialog(prompt.names)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        keepCommandIme()
     }
 
     override fun onStop() {
@@ -235,11 +250,38 @@ class PlayActivity : AppCompatActivity() {
 
     private fun sendCommand() {
         if (model.inputEnabled.value != true) {
+            keepCommandIme()
             return
         }
         val line = binding.command.text?.toString() ?: ""
         binding.command.text?.clear()
         model.submit(line)
+        keepCommandIme()
+    }
+
+    private fun playerAskedForKeyboard() {
+        model.setImeHiddenByUser(false)
+        showCommandIme()
+    }
+
+    /** Show the keyboard unless the player closed it, or a dialog is up. */
+    private fun keepCommandIme() {
+        if (dialog != null) {
+            return
+        }
+        if (!CommandInput.shouldShowIme(model.hasStory.value == true, model.imeHiddenByUser())) {
+            return
+        }
+        if (binding.inputBar.visibility != View.VISIBLE) {
+            return
+        }
+        showCommandIme()
+    }
+
+    private fun showCommandIme() {
+        val field = binding.command
+        field.requestFocus()
+        WindowCompat.getInsetsController(window, field).show(WindowInsetsCompat.Type.ime())
     }
 
     private fun updateStatusVisibility() {
