@@ -28,6 +28,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Set when the player closes the keyboard. Sending a command does not. */
     private val imeHiddenByUser = MutableLiveData(false)
     val hasStory = MutableLiveData(false)
+
+    /** Increments when a session is restored or a new story loads. Not every turn. */
+    val storyStarts = MutableLiveData(0)
     val fixedPitch = MutableLiveData(false)
     val banner = MutableLiveData<String?>(null)
     val prompt = MutableLiveData<Prompt?>(null)
@@ -350,6 +353,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             hasStory.value = true
             inputEnabled.value = state == RunState.NEED_INPUT
             banner.value = null
+            storyStarts.value = (storyStarts.value ?: 0) + 1
         }
     }
 
@@ -372,7 +376,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
         log.replace("")
         val turn = collectTurn()
-        publish(log.append(turn.chunk).copy(replaceAll = true), turn)
+        publish(log.append(turn.chunk).copy(replaceAll = true), turn, newStory = true)
     }
 
     private fun collectTurn(): Turn {
@@ -398,7 +402,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         return engine.lastError()
     }
 
-    private fun publish(edit: TranscriptLog.Edit, turn: Turn) {
+    private fun publish(edit: TranscriptLog.Edit, turn: Turn, newStory: Boolean = false) {
         screenLeft = turn.left
         screenRight = turn.right
         screenFixed = turn.fixed
@@ -412,6 +416,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             hasStory.value = true
             inputEnabled.value = turn.input
             banner.value = if (sessionOk) null else "Could not write the session."
+            if (newStory) {
+                storyStarts.value = (storyStarts.value ?: 0) + 1
+            }
         }
     }
 
