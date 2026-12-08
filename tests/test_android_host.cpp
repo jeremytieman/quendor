@@ -6,6 +6,7 @@
 #include "quendor/zscii_utf8.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -109,11 +110,56 @@ void test_score_probe_stays_off_the_screen() {
   expect(after.find("out of a possible") != std::string::npos, "the real score command is shown once");
 }
 
+void test_save_and_bad_restore() {
+  quendor::AndroidHost host;
+  std::vector<std::uint8_t> saved;
+  host.save_fn = [&](const std::vector<std::uint8_t>& data) {
+    saved = data;
+    return true;
+  };
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(quendor::test::make_save_v3(), &err), "save opcode load");
+  expect(vm.run(1000) == quendor::RunState::StoppedQuit, "save opcode quits after success");
+  expect(saved.size() >= 12 && std::memcmp(saved.data(), "FORM", 4) == 0 &&
+             std::memcmp(saved.data() + 8, "IFZS", 4) == 0,
+         "save callback receives a Quetzal FORM/IFZS file");
+  expect(host.take_text().find('S') != std::string::npos, "successful save prints S");
+
+  quendor::AndroidHost bad;
+  bad.restore_fn = [](std::vector<std::uint8_t>& out) {
+    out = {1, 2, 3, 4, 5, 6, 7, 8};
+    return true;
+  };
+  quendor::Vm bad_vm(bad);
+  expect(bad_vm.load(quendor::test::make_restore_v3(), &err), "bad restore load");
+  expect(bad_vm.run(1000) == quendor::RunState::StoppedQuit, "bad restore still quits");
+  const std::string shown = bad.take_text();
+  expect(shown.find('N') != std::string::npos && shown.find('Y') == std::string::npos,
+         "bad file takes the failure branch");
+  expect(bad.take_diagnostics().find("restore") != std::string::npos,
+         "bad file is reported and is not fatal");
+  expect(bad.fatal_message().empty() && bad_vm.last_error().empty(), "bad restore leaves no fatal error");
+
+  quendor::AndroidHost cancelled;
+  cancelled.restore_fn = [](std::vector<std::uint8_t>& out) {
+    out.clear();
+    return false;
+  };
+  quendor::Vm cancel_vm(cancelled);
+  expect(cancel_vm.load(quendor::test::make_restore_v3(), &err), "cancelled restore load");
+  expect(cancel_vm.run(1000) == quendor::RunState::StoppedQuit, "cancelled restore quits");
+  expect(cancelled.take_text().find('N') != std::string::npos, "cancel takes the failure branch");
+  expect(cancelled.take_diagnostics().empty(), "cancel does not add a diagnostic");
+  expect(cancel_vm.score_probe_count() == 0, "restore does not run the score probe");
+}
+
 }  // namespace
 
 int run_android_host_tests() {
   test_utf16_emoji_is_utf8();
   test_host_buffer();
   test_score_probe_stays_off_the_screen();
+  test_save_and_bad_restore();
   return g_fail;
 }

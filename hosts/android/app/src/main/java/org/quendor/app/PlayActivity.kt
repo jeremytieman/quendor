@@ -4,20 +4,24 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.io.File
 import org.quendor.app.databinding.ActivityPlayBinding
 
 class PlayActivity : AppCompatActivity() {
     private val model: PlayViewModel by viewModels()
     private lateinit var binding: ActivityPlayBinding
     private var appliedSeq = -1L
+    private var dialog: AlertDialog? = null
 
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
@@ -95,6 +99,13 @@ class PlayActivity : AppCompatActivity() {
                 binding.banner.text = message
             }
         }
+        model.prompt.observe(this) { prompt ->
+            when (prompt) {
+                null -> dismissPrompt()
+                is PlayViewModel.Prompt.Save -> showSaveDialog(prompt.suggested)
+                is PlayViewModel.Prompt.Restore -> showRestoreDialog(prompt.names)
+            }
+        }
     }
 
     override fun onStop() {
@@ -137,6 +148,89 @@ class PlayActivity : AppCompatActivity() {
         }
         appliedSeq = edit.seq
         binding.storyScroll.post { scrollIfNearEnd() }
+    }
+
+    override fun onDestroy() {
+        // Drop listeners first so a rotation does not fail the opcode.
+        dialog?.setOnCancelListener(null)
+        dialog?.setOnDismissListener(null)
+        dialog?.dismiss()
+        dialog = null
+        if (!isChangingConfigurations) {
+            model.cancelPrompt()
+        }
+        super.onDestroy()
+    }
+
+    private fun showSaveDialog(suggested: String) {
+        val input = EditText(this).apply {
+            setText(suggested)
+            setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT
+            contentDescription = getString(R.string.save_name)
+        }
+        showDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.save_title)
+                .setView(input)
+                .setPositiveButton(R.string.save_confirm) { _, _ ->
+                    confirmOverwrite(input.text?.toString().orEmpty())
+                }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> model.completeSave(null) }
+                .setOnCancelListener { model.completeSave(null) },
+        )
+    }
+
+    private fun confirmOverwrite(raw: String) {
+        val safe = SaveNames.sanitize(raw)
+        if (safe == null) {
+            model.showBanner(getString(R.string.save_name_rejected))
+            showSaveDialog(raw)
+            return
+        }
+        val file = File(model.savesDirectory(), safe)
+        if (!file.exists()) {
+            model.completeSave(safe)
+            return
+        }
+        showDialog(
+            AlertDialog.Builder(this)
+                .setMessage(getString(R.string.save_replace, safe))
+                .setPositiveButton(R.string.save_replace_yes) { _, _ -> model.completeSave(safe) }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> model.completeSave(null) }
+                .setOnCancelListener { model.completeSave(null) },
+        )
+    }
+
+    private fun showRestoreDialog(names: List<String>) {
+        if (names.isEmpty()) {
+            showDialog(
+                AlertDialog.Builder(this)
+                    .setMessage(R.string.restore_empty)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> model.completeRestore(null) }
+                    .setOnCancelListener { model.completeRestore(null) },
+            )
+            return
+        }
+        showDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.restore_title)
+                .setItems(names.toTypedArray()) { _, which -> model.completeRestore(names[which]) }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> model.completeRestore(null) }
+                .setOnCancelListener { model.completeRestore(null) },
+        )
+    }
+
+    private fun showDialog(builder: AlertDialog.Builder) {
+        dismissPrompt()
+        dialog = builder.create().also { it.show() }
+    }
+
+    private fun dismissPrompt() {
+        dialog?.setOnCancelListener(null)
+        dialog?.setOnDismissListener(null)
+        dialog?.dismiss()
+        dialog = null
     }
 
     private fun sendCommand() {

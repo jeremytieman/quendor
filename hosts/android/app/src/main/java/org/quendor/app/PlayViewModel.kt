@@ -9,6 +9,10 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.CompletableFuture
 
 /**
  * Owns the Z-machine thread. The activity rebinds after rotation.
@@ -23,6 +27,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val hasStory = MutableLiveData(false)
     val fixedPitch = MutableLiveData(false)
     val banner = MutableLiveData<String?>(null)
+    val prompt = MutableLiveData<Prompt?>(null)
 
     private val engine = QuendorEngine()
     private val thread = HandlerThread("quendor-vm")
@@ -30,10 +35,17 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private val vm: Handler
     private val store = SessionStore(File(app.filesDir, "quendor-session"))
     private val log = TranscriptLog()
+    private val savesDir = File(app.filesDir, "saves")
+    private val prefs = app.getSharedPreferences("quendor", Application.MODE_PRIVATE)
     private var ready = false
     private var screenLeft = ""
     private var screenRight = ""
     private var screenFixed = false
+    @Volatile private var lastSaveName = prefs.getString(PREF_SAVE, "quendor.ifzs") ?: "quendor.ifzs"
+    private val promptLock = Any()
+    private var pendingSave: ByteArray? = null
+    private var saveFuture: CompletableFuture<Boolean>? = null
+    private var restoreFuture: CompletableFuture<ByteArray?>? = null
 
     init {
         thread.start()
@@ -41,6 +53,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         try {
             engine.create()
             engine.setDisplayCaps(statusLine = true, screenSplit = false, variablePitch = true)
+            engine.setHost(object : QuendorEngine.Host {
+                override fun saveQuetzal(data: ByteArray): Boolean = requestSave(data)
+
+                override fun restoreQuetzal(): ByteArray? = requestRestore()
+            })
             ready = true
         } catch (error: Throwable) {
             banner.value = error.message ?: error.javaClass.simpleName
@@ -91,7 +108,107 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         vm.post { writeScreen() }
     }
 
+    fun savesDirectory(): File = savesDir
+
+    fun completeSave(name: String?) {
+        val future: CompletableFuture<Boolean>?
+        val data: ByteArray?
+        synchronized(promptLock) {
+            future = saveFuture
+            data = pendingSave
+            saveFuture = null
+            pendingSave = null
+        }
+        prompt.value = null
+        if (future == null) {
+            return
+        }
+        if (name == null || data == null) {
+            future.complete(false)
+            return
+        }
+        val safe = SaveNames.sanitize(name)
+        if (safe == null) {
+            banner.value = "That save name is not allowed."
+            future.complete(false)
+            return
+        }
+        try {
+            savesDir.mkdirs()
+            val dest = File(savesDir, safe)
+            val tmp = File(savesDir, "$safe.tmp")
+            tmp.writeBytes(data)
+            try {
+                try {
+                    Files.move(
+                        tmp.toPath(),
+                        dest.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (_: Exception) {
+                tmp.delete()
+                future.complete(false)
+                return
+            }
+            lastSaveName = safe
+            prefs.edit().putString(PREF_SAVE, safe).apply()
+            future.complete(true)
+        } catch (_: Exception) {
+            future.complete(false)
+        }
+    }
+
+    fun completeRestore(name: String?) {
+        val future: CompletableFuture<ByteArray?>?
+        synchronized(promptLock) {
+            future = restoreFuture
+            restoreFuture = null
+        }
+        prompt.value = null
+        if (future == null) {
+            return
+        }
+        if (name == null) {
+            future.complete(null)
+            return
+        }
+        val safe = SaveNames.sanitize(name)
+        val file = if (safe == null) null else File(savesDir, safe)
+        if (file == null || !file.isFile) {
+            future.complete(null)
+            return
+        }
+        try {
+            // Hand the bytes to the core even when they are not Quetzal.
+            // A bad file fails the opcode and leaves the game running.
+            future.complete(file.readBytes())
+        } catch (_: Exception) {
+            future.complete(null)
+        }
+    }
+
+    /** Unblock a save or restore that is waiting on a dialog. */
+    fun cancelPrompt() {
+        val save: CompletableFuture<Boolean>?
+        val restore: CompletableFuture<ByteArray?>?
+        synchronized(promptLock) {
+            save = saveFuture
+            saveFuture = null
+            pendingSave = null
+            restore = restoreFuture
+            restoreFuture = null
+        }
+        prompt.value = null
+        save?.complete(false)
+        restore?.complete(null)
+    }
+
     override fun onCleared() {
+        cancelPrompt()
         if (!ready) {
             thread.quitSafely()
             return
@@ -152,6 +269,44 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             return cursor.getLong(index)
         }
         return null
+    }
+
+    private fun requestSave(data: ByteArray): Boolean {
+        val future = CompletableFuture<Boolean>()
+        synchronized(promptLock) {
+            pendingSave = data
+            saveFuture = future
+        }
+        main.post {
+            val waiting = synchronized(promptLock) { saveFuture === future }
+            if (waiting) {
+                prompt.value = Prompt.Save(lastSaveName)
+            }
+        }
+        return try {
+            future.get()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun requestRestore(): ByteArray? {
+        val names = SaveNames.list(savesDir).map { it.name }
+        val future = CompletableFuture<ByteArray?>()
+        synchronized(promptLock) {
+            restoreFuture = future
+        }
+        main.post {
+            val waiting = synchronized(promptLock) { restoreFuture === future }
+            if (waiting) {
+                prompt.value = Prompt.Restore(names)
+            }
+        }
+        return try {
+            future.get()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun resumeIfPresent() {
@@ -269,7 +424,14 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val blob: ByteArray?,
     )
 
+    sealed class Prompt {
+        data class Save(val suggested: String) : Prompt()
+
+        data class Restore(val names: List<String>) : Prompt()
+    }
+
     companion object {
         const val MAX_STORY = 1024 * 1024
+        private const val PREF_SAVE = "last_save"
     }
 }
