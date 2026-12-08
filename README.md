@@ -38,6 +38,8 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 The text MVP is sideloaded. It is not published on Google Play. Builds from this repository are signed with a stable release key, so a new APK installs over the previous one and keeps saved games and the in-progress session.
 
+The launcher icon is a placeholder called Story Compass. The source drawings are `hosts/android/app/icon-src/ic_launcher_background.svg`, `ic_launcher_foreground.svg`, and `ic_launcher_monochrome.svg`. To swap it, replace those three SVGs and the VectorDrawables of the same names under `hosts/android/app/src/main/res/drawable/`. minSdk is 26, so the adaptive icon in `mipmap-anydpi-v26` is enough and there is no legacy PNG.
+
 1. Open the GitHub Actions run for the commit you want. The job is **build-android**.
 2. Download the artifact named **quendor-android-debug**.
 3. Unzip it. The file inside is `app-debug.apk`.
