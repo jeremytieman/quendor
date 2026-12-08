@@ -12,7 +12,7 @@ Planning docs for a clean-room Z-Machine interpreter (Linux TUI + Android Graphe
 
 **Decisions:** [`../decisions/`](../decisions/) — V3 testing pause: [`0001-v3-testing-pause.md`](../decisions/0001-v3-testing-pause.md).
 
-**Status:** Plan accepted on `master`. First playable testing pause carve-out documented in decision 0001.
+**Status:** Plan accepted on `master`. First playable testing pause carve-out documented in decision 0001. Android text MVP follows that pause: [`../decisions/0003-android-text-view.md`](../decisions/0003-android-text-view.md), [`../decisions/0004-android-quetzal-files.md`](../decisions/0004-android-quetzal-files.md).
 
 **Decisions locked**
 

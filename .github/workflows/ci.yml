@@ -4,6 +4,7 @@ on:
   push:
     branches: [master, "impl/**"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -53,3 +54,116 @@ jobs:
           ruby-version: "3.3"
       - name: Syntax-check corpus fetcher
         run: ruby -c tools/fetch_corpora.rb
+
+  build-android:
+    name: build-android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Core tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android command-line tools
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TOOL_CACHE/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/tmp/sdk-licenses.log || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Require release signing secrets
+        if: >-
+          github.event.repository.fork == false &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required signing secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "This event must sign with the release keystore. Refusing the debug fallback."
+            exit 1
+          fi
+          echo "Release signing secrets are present."
+
+      - name: Assemble debug APK and run unit tests
+        working-directory: hosts/android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: chmod +x ./gradlew && ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+
+      - name: Print APK certificate SHA-256
+        id: apkcert
+        env:
+          REQUIRE_RELEASE_CERT: ${{ github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        run: |
+          set -euo pipefail
+          APK=hosts/android/app/build/outputs/apk/debug/app-debug.apk
+          OUT=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK")
+          printf '%s\n' "$OUT"
+          EXPECTED="D32B7F0916A34B0689982C514C5DF10CF777412C26F61E35E4F0DE720731CA9C"
+          GOT=$(printf '%s\n' "$OUT" | awk -F': ' '/SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          echo "APK signer SHA-256: ${GOT}"
+          if [ "$GOT" = "$EXPECTED" ]; then
+            ARTIFACT=quendor-android-release-signed
+            NAME=quendor-release.apk
+            if [ "$REQUIRE_RELEASE_CERT" = "true" ]; then
+              echo "APK signer SHA-256 matches D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C"
+            fi
+          else
+            if [ "$REQUIRE_RELEASE_CERT" = "true" ]; then
+              echo "Expected signer SHA-256 D3:2B:7F:09:16:A3:4B:06:89:98:2C:51:4C:5D:F1:0C:F7:77:41:2C:26:F6:1E:35:E4:F0:DE:72:07:31:CA:9C"
+              exit 1
+            fi
+            ARTIFACT=quendor-android-debug-UNSTABLE-KEY
+            NAME=quendor-debug-UNSTABLE-KEY.apk
+            echo "Debug fallback: artifact ${ARTIFACT}. Do not install this over a play-through."
+          fi
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp "$APK" "$RUNNER_TEMP/apk/$NAME"
+          echo "artifact_name=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$RUNNER_TEMP/apk/$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apkcert.outputs.artifact_name }}
+          path: ${{ steps.apkcert.outputs.apk_path }}
+          if-no-files-found: error
