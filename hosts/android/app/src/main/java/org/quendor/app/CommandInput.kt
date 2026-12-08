@@ -84,7 +84,23 @@ object CommandInput {
         return reason != ShowWhen.Resume || wasVisible
     }
 
-    /** Persist visibility only while the command field itself has focus. */
-    fun savedImeVisible(wanted: Boolean, fieldFocused: Boolean, hiddenByUser: Boolean): Boolean =
-        wanted && fieldFocused && !hiddenByUser
+    /**
+     * Persist visibility while the command field has focus, or while a dialog
+     * is up in its place. A save dialog takes focus; that is not a dismiss.
+     */
+    fun savedImeVisible(
+        wanted: Boolean,
+        fieldFocused: Boolean,
+        hiddenByUser: Boolean,
+        dialogHolding: Boolean = false,
+    ): Boolean = wanted && (fieldFocused || dialogHolding) && !hiddenByUser
+
+    /** The picker's own hide sticks only when a dialog follows it. */
+    fun ignoreHideAfterPicker(dialogFollows: Boolean): Boolean = dialogFollows
+
+    /**
+     * A show requested while paused is kept, including when a dialog is up.
+     * The resumed activity shows it, or the dialog does when it closes.
+     */
+    fun shouldStashShow(resumed: Boolean): Boolean = !resumed
 }

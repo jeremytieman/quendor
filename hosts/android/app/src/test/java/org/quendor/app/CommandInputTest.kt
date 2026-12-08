@@ -235,6 +235,30 @@ class CommandInputTest {
     }
 
     @Test
+    fun pickerWithoutAGameClearsThePickerHide() {
+        assertFalse(CommandInput.ignoreHideAfterPicker(dialogFollows = false))
+        assertTrue(CommandInput.ignoreHideAfterPicker(dialogFollows = true))
+    }
+
+    @Test
+    fun aPausedDialogKeepsThePendingShow() {
+        assertTrue(CommandInput.shouldStashShow(resumed = false))
+        assertFalse(CommandInput.shouldStashShow(resumed = true))
+    }
+
+    @Test
+    fun aDialogKeepsVisibilityWhenItTakesFocus() {
+        assertTrue(
+            CommandInput.savedImeVisible(
+                wanted = true,
+                fieldFocused = false,
+                hiddenByUser = false,
+                dialogHolding = true,
+            ),
+        )
+    }
+
+    @Test
     fun visibilityIsSavedOnlyForAFocusedField() {
         assertTrue(
             CommandInput.savedImeVisible(wanted = true, fieldFocused = true, hiddenByUser = false),
