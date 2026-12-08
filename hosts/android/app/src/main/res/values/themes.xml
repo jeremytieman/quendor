@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Quendor" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/prompt</item>
+        <item name="android:statusBarColor">@color/story_bg</item>
+        <item name="android:navigationBarColor">@color/story_bg</item>
+        <item name="android:windowBackground">@color/story_bg</item>
+        <item name="android:textColor">@color/story_text</item>
+    </style>
+</resources>

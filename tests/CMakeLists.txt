@@ -2,12 +2,15 @@ add_executable(quendor_tests
   test_main.cpp
   fixture_v3.cpp
   test_tui_screen.cpp
+  test_android_host.cpp
+  ${CMAKE_SOURCE_DIR}/hosts/android/app/src/main/cpp/android_host.cpp
 )
 
 target_link_libraries(quendor_tests PRIVATE quendor::core)
 target_include_directories(quendor_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/hosts/linux-tui)
+  ${CMAKE_SOURCE_DIR}/hosts/linux-tui
+  ${CMAKE_SOURCE_DIR}/hosts/android/app/src/main/cpp)
 
 if(TARGET quendor_tui)
   target_compile_definitions(quendor_tests PRIVATE "QUENDOR_TUI_PATH=\"$<TARGET_FILE:quendor_tui>\"")

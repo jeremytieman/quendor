@@ -1,0 +1,267 @@
+#include "android_host.hpp"
+#include "utf16_utf8.hpp"
+
+#include "quendor/version.hpp"
+#include "quendor/vm.hpp"
+
+#include <jni.h>
+
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Engine {
+  quendor::AndroidHost host;
+  quendor::Vm vm;
+  JNIEnv* env = nullptr;
+  jobject self = nullptr;
+  jmethodID save_mid = nullptr;
+  jmethodID restore_mid = nullptr;
+
+  Engine() : vm(host) {
+    host.save_fn = [this](const std::vector<std::uint8_t>& data) { return call_save(data); };
+    host.restore_fn = [this](std::vector<std::uint8_t>& out) { return call_restore(out); };
+  }
+
+  void cache_methods(JNIEnv* jni, jobject thiz) {
+    if (save_mid != nullptr && restore_mid != nullptr) {
+      return;
+    }
+    jclass cls = jni->GetObjectClass(thiz);
+    if (cls == nullptr) {
+      return;
+    }
+    if (save_mid == nullptr) {
+      save_mid = jni->GetMethodID(cls, "onSaveQuetzal", "([B)Z");
+      if (save_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    if (restore_mid == nullptr) {
+      restore_mid = jni->GetMethodID(cls, "onRestoreQuetzal", "()[B");
+      if (restore_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    jni->DeleteLocalRef(cls);
+  }
+
+  bool call_save(const std::vector<std::uint8_t>& data) {
+    if (env == nullptr || self == nullptr || save_mid == nullptr) {
+      return false;
+    }
+    const jmethodID mid = save_mid;
+    if (data.size() > static_cast<std::size_t>(INT32_MAX)) {
+      return false;
+    }
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(data.size()));
+    if (arr == nullptr) {
+      env->ExceptionClear();
+      return false;
+    }
+    if (!data.empty()) {
+      env->SetByteArrayRegion(arr, 0, static_cast<jsize>(data.size()),
+                              reinterpret_cast<const jbyte*>(data.data()));
+    }
+    const jboolean ok = env->CallBooleanMethod(self, mid, arr);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return false;
+    }
+    return ok == JNI_TRUE;
+  }
+
+  bool call_restore(std::vector<std::uint8_t>& out) {
+    out.clear();
+    if (env == nullptr || self == nullptr || restore_mid == nullptr) {
+      return false;
+    }
+    const jmethodID mid = restore_mid;
+    jobject result = env->CallObjectMethod(self, mid);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return false;
+    }
+    if (result == nullptr) {
+      return false;
+    }
+    auto* arr = static_cast<jbyteArray>(result);
+    const jsize n = env->GetArrayLength(arr);
+    if (n < 0) {
+      return false;
+    }
+    out.resize(static_cast<std::size_t>(n));
+    if (n > 0) {
+      env->GetByteArrayRegion(arr, 0, n, reinterpret_cast<jbyte*>(out.data()));
+    }
+    return true;
+  }
+};
+
+Engine* engine_of(jlong handle) { return reinterpret_cast<Engine*>(handle); }
+
+jstring utf(JNIEnv* env, const std::string& s) { return env->NewStringUTF(s.c_str()); }
+
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeVersion(JNIEnv* env, jclass) {
+  return env->NewStringUTF(quendor::version());
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_quendor_app_QuendorEngine_nativeCreate(JNIEnv* env, jobject self) {
+  try {
+    auto* engine = new Engine();
+    engine->cache_methods(env, self);
+    return reinterpret_cast<jlong>(engine);
+  } catch (const std::exception&) {
+    return 0;
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_quendor_app_QuendorEngine_nativeDestroy(JNIEnv*, jobject, jlong handle) {
+  delete engine_of(handle);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeLoad(JNIEnv* env, jobject, jlong handle,
+                                              jbyteArray story) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || story == nullptr) {
+    return utf(env, "no story");
+  }
+  const jsize n = env->GetArrayLength(story);
+  std::vector<quendor::Byte> bytes(static_cast<std::size_t>(n > 0 ? n : 0));
+  if (n > 0) {
+    env->GetByteArrayRegion(story, 0, n, reinterpret_cast<jbyte*>(bytes.data()));
+  }
+  std::string err;
+  bool ok = false;
+  try {
+    ok = engine->vm.load(std::move(bytes), &err);
+  } catch (const std::exception& ex) {
+    err = ex.what();
+    ok = false;
+  }
+  if (!ok) {
+    if (err.empty()) {
+      err = "load failed";
+    }
+    return utf(env, err);
+  }
+  return nullptr;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_quendor_app_QuendorEngine_nativeRun(JNIEnv* env, jobject self, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return static_cast<jint>(quendor::RunState::StoppedError);
+  }
+  engine->cache_methods(env, self);
+  engine->env = env;
+  engine->self = self;
+  quendor::RunState state = quendor::RunState::StoppedError;
+  try {
+    state = engine->vm.run();
+  } catch (const std::exception&) {
+    state = quendor::RunState::StoppedError;
+  }
+  engine->env = nullptr;
+  engine->self = nullptr;
+  return static_cast<jint>(state);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeProvideInput(JNIEnv* env, jobject self, jlong handle,
+                                                      jstring line) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || line == nullptr) {
+    return JNI_FALSE;
+  }
+  const jsize nchars = env->GetStringLength(line);
+  const jchar* chars = env->GetStringChars(line, nullptr);
+  if (chars == nullptr) {
+    return JNI_FALSE;
+  }
+  const std::string text =
+      quendor::utf16_to_utf8(reinterpret_cast<const std::uint16_t*>(chars),
+                             static_cast<std::size_t>(nchars < 0 ? 0 : nchars));
+  env->ReleaseStringChars(line, chars);
+  engine->cache_methods(env, self);
+  engine->env = env;
+  engine->self = self;
+  bool ok = false;
+  try {
+    ok = engine->vm.provide_input(text);
+  } catch (const std::exception&) {
+    ok = false;
+  }
+  engine->env = nullptr;
+  engine->self = nullptr;
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeTakeText(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.take_text());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeStatusLeft(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.status_left());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeStatusRight(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.status_right());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeTakeDiagnostics(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.take_diagnostics());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeLastError(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  const std::string fatal = engine->host.fatal_message();
+  if (!fatal.empty()) {
+    return utf(env, fatal);
+  }
+  return utf(env, engine->vm.last_error());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_quendor_app_QuendorEngine_nativeState(JNIEnv*, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return static_cast<jint>(quendor::RunState::StoppedError);
+  }
+  return static_cast<jint>(engine->vm.state());
+}

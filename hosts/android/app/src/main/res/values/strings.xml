@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Quendor</string>
+    <string name="ready">Quendor %1$s\nOpen a story file to play.</string>
+    <string name="engine_failed">Engine failed to load: %1$s</string>
+</resources>

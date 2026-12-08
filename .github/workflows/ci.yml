@@ -36,6 +36,11 @@ jobs:
             cat /tmp/infocom_hits.txt
             exit 1
           fi
+          if git ls-files | grep -Ei '\.(z[1-8]|dat|zblorb|blb|zlb|keystore|jks|p12|pfx)$' | grep -Ev '^fixtures/' >/tmp/story_hits.txt; then
+            echo "Refusing tracked story or keystore paths outside fixtures/:"
+            cat /tmp/story_hits.txt
+            exit 1
+          fi
           echo "OK: no Infocom-looking story paths tracked."
 
   ruby-harness:
