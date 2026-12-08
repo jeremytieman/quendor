@@ -113,6 +113,11 @@ Java_org_quendor_app_QuendorEngine_nativeVersion(JNIEnv* env, jclass) {
   return env->NewStringUTF(quendor::version());
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeStoryVersionAccepted(JNIEnv*, jclass, jint version) {
+  return quendor::story_version_accepted(version) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_quendor_app_QuendorEngine_nativeCreate(JNIEnv* env, jobject self) {
   try {
@@ -264,4 +269,85 @@ Java_org_quendor_app_QuendorEngine_nativeState(JNIEnv*, jobject, jlong handle) {
     return static_cast<jint>(quendor::RunState::StoppedError);
   }
   return static_cast<jint>(engine->vm.state());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_quendor_app_QuendorEngine_nativeSetDisplayCaps(JNIEnv*, jobject, jlong handle,
+                                                       jboolean status_line, jboolean screen_split,
+                                                       jboolean variable_pitch) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return;
+  }
+  quendor::Vm::DisplayCaps caps;
+  caps.status_line = status_line == JNI_TRUE;
+  caps.screen_split = screen_split == JNI_TRUE;
+  caps.variable_pitch = variable_pitch == JNI_TRUE;
+  engine->vm.set_display_caps(caps);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeFixedPitch(JNIEnv*, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return JNI_FALSE;
+  }
+  return engine->vm.fixed_pitch() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_quendor_app_QuendorEngine_nativeExportSession(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return nullptr;
+  }
+  std::vector<std::uint8_t> blob;
+  std::string err;
+  try {
+    if (!engine->vm.export_session(blob, &err) || blob.empty()) {
+      return nullptr;
+    }
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+  if (blob.size() > static_cast<std::size_t>(INT32_MAX)) {
+    return nullptr;
+  }
+  jbyteArray arr = env->NewByteArray(static_cast<jsize>(blob.size()));
+  if (arr == nullptr) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  env->SetByteArrayRegion(arr, 0, static_cast<jsize>(blob.size()),
+                          reinterpret_cast<const jbyte*>(blob.data()));
+  return arr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeImportSession(JNIEnv* env, jobject, jlong handle,
+                                                      jbyteArray blob) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || blob == nullptr) {
+    return utf(env, "no session");
+  }
+  const jsize n = env->GetArrayLength(blob);
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n > 0 ? n : 0));
+  if (n > 0) {
+    env->GetByteArrayRegion(blob, 0, n, reinterpret_cast<jbyte*>(bytes.data()));
+  }
+  std::string err;
+  bool ok = false;
+  try {
+    ok = engine->vm.import_session(bytes, &err);
+  } catch (const std::exception& ex) {
+    err = ex.what();
+    ok = false;
+  }
+  if (!ok) {
+    if (err.empty()) {
+      err = "session restore failed";
+    }
+    return utf(env, err);
+  }
+  return nullptr;
 }

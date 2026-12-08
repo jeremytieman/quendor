@@ -83,6 +83,37 @@ void Vm::apply_rst_header_fields() {
     mem_.write8(0x32, 0);
     mem_.write8(0x33, 0);
   }
+  apply_display_caps();
+}
+
+bool Vm::fixed_pitch() const {
+  if (mem_.size() < 0x12) {
+    return false;
+  }
+  return (mem_.read16(0x10) & 0x0002) != 0;
+}
+
+void Vm::set_display_caps(DisplayCaps caps) {
+  caps_ = caps;
+  caps_set_ = true;
+  apply_display_caps();
+}
+
+void Vm::apply_display_caps() {
+  if (!caps_set_ || mem_.size() < 2) {
+    return;
+  }
+  const int ver = mem_.read8(0x00);
+  if (ver < 1 || ver > 3) {
+    return;
+  }
+  // Flags 1 bits 4, 5, and 6 are interpreter capabilities. Bit 1 (score/time)
+  // and the other story bits stay as the game left them.
+  Byte flags = mem_.read8(0x01);
+  flags = caps_.status_line ? static_cast<Byte>(flags & ~0x10) : static_cast<Byte>(flags | 0x10);
+  flags = caps_.screen_split ? static_cast<Byte>(flags | 0x20) : static_cast<Byte>(flags & ~0x20);
+  flags = caps_.variable_pitch ? static_cast<Byte>(flags | 0x40) : static_cast<Byte>(flags & ~0x40);
+  mem_.write8(0x01, flags);
 }
 
 void Vm::reload_dynamic_from_story() {
