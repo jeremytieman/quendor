@@ -7,13 +7,15 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import org.quendor.app.databinding.ActivityPlayBinding
 
@@ -22,9 +24,20 @@ class PlayActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayBinding
     private var appliedSeq = -1L
     private var dialog: AlertDialog? = null
+    private var pickerOpen = false
+    private var resumed = false
+    private var imeVisible = false
+    private var imeWanted = false
+    private var pendingShow: CommandInput.ShowWhen? = null
+    /** A dialog or the picker hid the keyboard. Ignore that hide until it is shown again. */
+    private var ignoreHide = false
+    private var seenStarts = 0
+    private var createdWithState = false
 
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickerOpen = false
         if (uri == null) {
+            requestIme(CommandInput.ShowWhen.OverlayReturn)
             return@registerForActivityResult
         }
         if (model.hasStory.value == true) {
@@ -36,28 +49,68 @@ class PlayActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // targetSdk 35 is edge-to-edge. Insets, not adjustResize, keep the
+        // input and the latest text above the keyboard.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        createdWithState = savedInstanceState != null
+        if (savedInstanceState != null) {
+            imeWanted = savedInstanceState.getBoolean(STATE_IME_VISIBLE)
+            model.setImeHiddenByUser(savedInstanceState.getBoolean(STATE_IME_HIDDEN))
+        }
         binding = ActivityPlayBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.story.setText("", TextView.BufferType.EDITABLE)
 
         binding.openStory.setOnClickListener {
+            pickerOpen = true
+            ignoreHide = true
+            pendingShow = null
             openStory.launch(arrayOf("*/*"))
         }
         binding.send.setOnClickListener { sendCommand() }
-        binding.command.setOnEditorActionListener { _, actionId, event ->
-            val enter = event != null &&
-                event.keyCode == KeyEvent.KEYCODE_ENTER &&
-                event.action == KeyEvent.ACTION_DOWN
-            if (actionId == EditorInfo.IME_ACTION_SEND ||
-                actionId == EditorInfo.IME_ACTION_DONE ||
-                enter
-            ) {
-                sendCommand()
-                true
-            } else {
-                false
+        binding.command.setOnClickListener { playerAskedForKeyboard() }
+        binding.command.onPlayerBack = {
+            if (resumed && !overlayUp() && binding.command.hasFocus()) {
+                noteDismiss()
             }
         }
+        binding.command.setOnEditorActionListener { _, actionId, event ->
+            val consume = CommandInput.consumesEditorAction(
+                actionId,
+                event?.keyCode ?: KeyEvent.KEYCODE_UNKNOWN,
+                event?.action ?: KeyEvent.ACTION_UP,
+            )
+            if (consume) {
+                sendCommand()
+            }
+            consume
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val bottomBefore = view.paddingBottom
+            CommandInput.applyRootInsets(view, insets)
+            val nowVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (nowVisible) {
+                ignoreHide = false
+            }
+            val playerDismiss = !ignoreHide && CommandInput.isPlayerDismiss(
+                wasVisible = imeVisible,
+                nowVisible = nowVisible,
+                resumed = resumed && hasWindowFocus(),
+                fieldFocused = binding.command.hasFocus(),
+                overlayUp = overlayUp(),
+            )
+            if (playerDismiss) {
+                noteDismiss()
+            }
+            val opened = nowVisible && !imeVisible
+            val lifted = view.paddingBottom > bottomBefore
+            imeVisible = nowVisible
+            if (opened || lifted) {
+                view.post { scrollIfNearEnd() }
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(binding.root)
 
         model.transcript.observe(this) { edit ->
             if (edit != null) {
@@ -80,14 +133,7 @@ class PlayActivity : AppCompatActivity() {
             binding.emptyState.visibility = empty
             updateStatusVisibility()
         }
-        model.inputEnabled.observe(this) { enabled ->
-            val on = enabled == true
-            binding.command.isEnabled = on
-            binding.send.isEnabled = on
-            if (on) {
-                binding.command.requestFocus()
-            }
-        }
+        // The field stays enabled while the core runs. Disabling it dismisses the IME.
         model.fixedPitch.observe(this) { fixed ->
             binding.story.typeface = if (fixed) Typeface.MONOSPACE else Typeface.SANS_SERIF
         }
@@ -101,11 +147,56 @@ class PlayActivity : AppCompatActivity() {
         }
         model.prompt.observe(this) { prompt ->
             when (prompt) {
-                null -> dismissPrompt()
+                null -> dismissPrompt(restoreIme = !isFinishing && !isChangingConfigurations)
                 is PlayViewModel.Prompt.Save -> showSaveDialog(prompt.suggested)
                 is PlayViewModel.Prompt.Restore -> showRestoreDialog(prompt.names)
             }
         }
+        model.storyStarts.observe(this) { count ->
+            if (count <= seenStarts) {
+                return@observe
+            }
+            val recreation = seenStarts == 0 && createdWithState
+            seenStarts = count
+            if (recreation) {
+                if (imeWanted) {
+                    requestIme(CommandInput.ShowWhen.Resume)
+                }
+                return@observe
+            }
+            model.setImeHiddenByUser(false)
+            imeWanted = true
+            requestIme(CommandInput.ShowWhen.GameStart)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (pickerOpen || dialog != null) {
+            return
+        }
+        val reason = pendingShow ?: CommandInput.ShowWhen.Resume
+        pendingShow = null
+        requestIme(reason)
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(
+            STATE_IME_VISIBLE,
+            CommandInput.savedImeVisible(
+                wanted = imeWanted,
+                fieldFocused = binding.command.hasFocus(),
+                hiddenByUser = model.imeHiddenByUser(),
+            ),
+        )
+        outState.putBoolean(STATE_IME_HIDDEN, model.imeHiddenByUser())
     }
 
     override fun onStop() {
@@ -114,12 +205,13 @@ class PlayActivity : AppCompatActivity() {
     }
 
     private fun confirmReplace(uri: Uri) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.replace_story_title)
-            .setMessage(R.string.replace_story_message)
-            .setPositiveButton(R.string.replace_story_confirm) { _, _ -> beginOpen(uri) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        showDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.replace_story_title)
+                .setMessage(R.string.replace_story_message)
+                .setPositiveButton(R.string.replace_story_confirm) { _, _ -> beginOpen(uri) }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun beginOpen(uri: Uri) {
@@ -152,10 +244,7 @@ class PlayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         // Drop listeners first so a rotation does not fail the opcode.
-        dialog?.setOnCancelListener(null)
-        dialog?.setOnDismissListener(null)
-        dialog?.dismiss()
-        dialog = null
+        dismissPrompt()
         if (!isChangingConfigurations) {
             model.cancelPrompt()
         }
@@ -223,14 +312,27 @@ class PlayActivity : AppCompatActivity() {
 
     private fun showDialog(builder: AlertDialog.Builder) {
         dismissPrompt()
-        dialog = builder.create().also { it.show() }
+        ignoreHide = true
+        val created = builder.create()
+        created.setOnDismissListener {
+            if (dialog === created) {
+                dialog = null
+                requestIme(CommandInput.ShowWhen.OverlayReturn)
+            }
+        }
+        dialog = created
+        created.show()
     }
 
-    private fun dismissPrompt() {
-        dialog?.setOnCancelListener(null)
-        dialog?.setOnDismissListener(null)
-        dialog?.dismiss()
+    private fun dismissPrompt(restoreIme: Boolean = false) {
+        val current = dialog ?: return
         dialog = null
+        current.setOnCancelListener(null)
+        current.setOnDismissListener(null)
+        current.dismiss()
+        if (restoreIme) {
+            requestIme(CommandInput.ShowWhen.OverlayReturn)
+        }
     }
 
     private fun sendCommand() {
@@ -240,6 +342,48 @@ class PlayActivity : AppCompatActivity() {
         val line = binding.command.text?.toString() ?: ""
         binding.command.text?.clear()
         model.submit(line)
+    }
+
+    private fun playerAskedForKeyboard() {
+        model.setImeHiddenByUser(false)
+        imeWanted = true
+        requestIme(CommandInput.ShowWhen.FieldTap)
+    }
+
+    private fun noteDismiss() {
+        imeWanted = false
+        model.setImeHiddenByUser(true)
+    }
+
+    private fun overlayUp(): Boolean = dialog != null || pickerOpen
+
+    /** Show the keyboard only for [reason], and only when it is currently hidden. */
+    private fun requestIme(reason: CommandInput.ShowWhen) {
+        if (binding.inputBar.visibility != View.VISIBLE) {
+            return
+        }
+        if (!CommandInput.shouldRequestIme(
+                playing = model.hasStory.value == true,
+                hiddenByUser = model.imeHiddenByUser(),
+                reason = reason,
+                wasVisible = imeWanted,
+                currentlyVisible = imeVisible,
+            )
+        ) {
+            return
+        }
+        imeWanted = true
+        if (!resumed || overlayUp()) {
+            if (!resumed && !overlayUp()) {
+                pendingShow = reason
+            }
+            return
+        }
+        val field = binding.command
+        if (!field.hasFocus()) {
+            field.requestFocus()
+        }
+        WindowCompat.getInsetsController(window, field).show(WindowInsetsCompat.Type.ime())
     }
 
     private fun updateStatusVisibility() {
@@ -256,5 +400,10 @@ class PlayActivity : AppCompatActivity() {
         if (distance < slack * 2) {
             scroll.fullScroll(View.FOCUS_DOWN)
         }
+    }
+
+    companion object {
+        private const val STATE_IME_VISIBLE = "imeVisible"
+        private const val STATE_IME_HIDDEN = "imeHidden"
     }
 }
