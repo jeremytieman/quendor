@@ -78,12 +78,49 @@ bool Vm::load_file(const std::string& path, std::string* error_out) {
 }
 
 void Vm::apply_rst_header_fields() {
-  // V3 pause: claim Standard revision 0.0 until later profiles raise it.
+  // Honest revision: claim 1.1 only when those behaviours are present.
+  // V4 text does not include colour, Unicode, undo, or the rest of 1.1.
   if (mem_.size() >= 0x34) {
     mem_.write8(0x32, 0);
     mem_.write8(0x33, 0);
   }
   apply_display_caps();
+  apply_v4_header();
+}
+
+void Vm::set_v4_header(V4Header header) {
+  v4_header_ = header;
+  apply_v4_header();
+}
+
+void Vm::apply_v4_header() {
+  if (mem_.size() < 0x22) {
+    return;
+  }
+  const int ver = mem_.read8(0x00);
+  if (ver < 4) {
+    return;
+  }
+  mem_.write8(0x1E, v4_header_.interpreter_number);
+  mem_.write8(0x1F, v4_header_.interpreter_version);
+  mem_.write8(0x20, v4_header_.screen_height_lines);
+  mem_.write8(0x21, v4_header_.screen_width_chars);
+  // Flags 1 in V4+ is entirely interpreter capabilities (spec §7.2.2).
+  // Bits we do not implement stay clear: colour, pictures, sound, and bit 6.
+  Byte flags = 0;
+  if (v4_header_.bold) {
+    flags = static_cast<Byte>(flags | 0x04);
+  }
+  if (v4_header_.italic) {
+    flags = static_cast<Byte>(flags | 0x08);
+  }
+  if (v4_header_.fixed_pitch) {
+    flags = static_cast<Byte>(flags | 0x10);
+  }
+  if (v4_header_.timed_input) {
+    flags = static_cast<Byte>(flags | 0x80);
+  }
+  mem_.write8(0x01, flags);
 }
 
 bool Vm::fixed_pitch() const {

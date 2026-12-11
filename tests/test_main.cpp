@@ -1377,6 +1377,7 @@ void test_score_probe() {
 int run_tui_screen_tests();
 int run_android_host_tests();
 int run_session_tests();
+int run_v4_structure_tests();
 
 int main() {
   test_ztext_hello_words();
@@ -1407,6 +1408,7 @@ int main() {
   test_rng_seed_12345();
   test_object_tree_attrs_and_signed();
   test_score_probe();
+  g_failures += run_v4_structure_tests();
   g_failures += run_tui_screen_tests();
   g_failures += run_android_host_tests();
   g_failures += run_session_tests();
