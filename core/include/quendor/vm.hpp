@@ -214,6 +214,7 @@ class Vm {
   void do_buffer_mode(Word flag);
   void reset_screen();
   void note_screen_size();
+  void sync_screen_to_host();
   void advance_cursor(Word zscii);
   [[nodiscard]] int applied_style() const;
   void probe_score_max(Word text_buf, Word parse_buf);

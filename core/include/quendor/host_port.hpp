@@ -42,8 +42,10 @@ class HostPort {
     return read_line(out) ? 1 : 0;
   }
 
-  /// One ZSCII key. Return codes match `read_line_timed`.
-  /// The default host has no single-key source.
+  /// One ZSCII key.
+  /// Returns 1 and sets `zscii` for a real key, -1 when the timeout elapsed,
+  /// and 0 on EOF. 0 is not a key and not "try again": the VM stops.
+  /// Unrecognized input should be ignored by the host, which keeps waiting.
   virtual int read_key(std::uint16_t& zscii, int timeout_tenths) {
     (void)zscii;
     (void)timeout_tenths;

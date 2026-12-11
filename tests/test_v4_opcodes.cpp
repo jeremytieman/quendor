@@ -244,12 +244,25 @@ void test_v4_screen_opcodes() {
   grow.op0(10);
   quendor::StringHost grow_host;
   quendor::Vm grow_vm(grow_host);
-  expect(grow_vm.load(grow.finish(), &err), "implicit split load");
-  expect(grow_vm.run(50) == quendor::RunState::StoppedQuit, "implicit split quit");
-  expect(grow_vm.screen().window == 1 && grow_vm.screen().upper_lines == 3, "set_cursor grows the upper window");
-  expect(grow_vm.screen().cursor_row == 3 && grow_vm.screen().cursor_col == 6, "set_cursor lands on the requested cell");
+  expect(grow_vm.load(grow.finish(), &err), "lower-window set_cursor load");
+  expect(grow_vm.run(50) == quendor::RunState::StoppedQuit, "lower-window set_cursor quit");
+  expect(grow_vm.screen().window == 0 && grow_vm.screen().upper_lines == 0,
+         "set_cursor in the lower window does not split");
   expect(grow_host.diagnostics.find("upper window") != std::string::npos,
          "set_cursor outside the upper window is diagnosed");
+
+  auto styles = small_story();
+  styles.at(0x0700);
+  styles.var_op(10, {V4Operand{1, 1}});
+  styles.var_op(11, {V4Operand{1, 1}});
+  styles.var_op(17, {V4Operand{1, 1}});
+  styles.var_op(17, {V4Operand{1, 2}});
+  styles.op0(10);
+  quendor::StringHost style_host;
+  quendor::Vm style_vm(style_host);
+  expect(style_vm.load(styles.finish(), &err), "style combine load");
+  expect(style_vm.run(50) == quendor::RunState::StoppedQuit, "style combine quit");
+  expect(style_vm.screen().style == (1 | 2), "nonzero text styles combine");
 
   auto keep = small_story();
   keep.at(0x0700);
@@ -358,6 +371,14 @@ void test_v4_screen_session_and_v3_session() {
   quendor::Vm vm(host);
   std::string err;
   expect(vm.load(story.finish(), &err), "session story load");
+  quendor::Vm::V4Header hdr;
+  hdr.screen_height_lines = 24;
+  hdr.screen_width_chars = 40;
+  hdr.bold = true;
+  hdr.italic = true;
+  hdr.fixed_pitch = true;
+  hdr.timed_input = true;
+  vm.set_v4_header(hdr);
   expect(vm.run(50) == quendor::RunState::NeedInput, "session story waits");
   expect(vm.screen().upper_lines == 4 && vm.screen().cursor_row == 2 && vm.screen().cursor_col == 5,
          "session story left the cursor in the upper window");
@@ -369,6 +390,17 @@ void test_v4_screen_session_and_v3_session() {
   expect(vm2.import_session(blob, &err), "V4 session imports");
   expect(vm2.screen().upper_lines == 4 && vm2.screen().window == 1, "V4 session restores the split");
   expect(vm2.screen().cursor_row == 2 && vm2.screen().cursor_col == 5, "V4 session restores the cursor");
+  expect(vm2.memory().read8(0x21) == 40, "V4 session keeps the screen width");
+  expect(vm2.memory().read8(0x01) == static_cast<quendor::Byte>(0x04 | 0x08 | 0x10 | 0x80),
+         "V4 session keeps the capability bits");
+  expect(vm2.v4_header().bold && vm2.v4_header().timed_input, "V4 session keeps the header record");
+  bool replayed_split = false;
+  for (const auto& note : host2.screen_notes) {
+    if (note.kind == quendor::StringHost::ScreenNote::Kind::Split && note.a == 4) {
+      replayed_split = true;
+    }
+  }
+  expect(replayed_split, "V4 session replays the split to the host");
   expect(global_at(vm2, 1) == 0x1234, "V4 session restores dynamic memory");
 
   blob[4] = 1;
@@ -381,6 +413,62 @@ void test_v4_screen_session_and_v3_session() {
 
 }  // namespace
 
+void test_read_char_eof_stops() {
+  auto story = small_story();
+  story.at(0x0700);
+  story.var_op(22, {V4Operand{1, 1}}, 0x10);
+  // Jump back to the read so a stored 0 would spin.
+  story.op1_large(12, 0xFFFB);
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "read_char eof load");
+  const auto st = vm.run(10000);
+  expect(st == quendor::RunState::StoppedQuit, "read_char eof stops the machine");
+  expect(st != quendor::RunState::Running, "read_char eof does not spin to the instruction cap");
+  expect(global_at(vm, 0) == 0, "read_char eof does not store a fake key");
+  expect(vm.last_error().empty(), "read_char eof is not a fatal error");
+}
+
+void test_restore_inside_timer_clears_interrupt() {
+  auto story = small_story();
+  story.routine_header(0x0800, 0);
+  story.op0_store(6, 0x10);
+  story.op0(1);
+  story.routine_header(0x0840, 0);
+  story.op1_large(11, 7);
+  story.at(0x0700);
+  story.op0_store(5, 0x10);
+  story.emit(0xC1);
+  story.emit(0x9F);
+  story.emit(0x10);
+  story.emit(0x02);
+  story.emit(0x80);
+  story.emit(0x0F);
+  story.var_op(4, {V4Operand{0, V4Story::kText}, V4Operand{0, V4Story::kParse}, V4Operand{1, 1},
+                   V4Operand{0, 0x0200}});
+  story.var_op(5, {V4Operand{1, 'S'}});
+  story.op0(10);
+  expect(story.pc == 0x0715, "timer-restore layout lands the success path at 0x0715");
+  story.op1_large(8, 0x0210, 0x12);
+  story.var_op(5, {V4Operand{1, 'R'}});
+  story.op0(10);
+
+  quendor::StringHost host;
+  host.input_steps.push_back({quendor::StringHost::InputStep::Kind::Timeout, "", 0});
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "timer restore load");
+  expect(vm.run(500) == quendor::RunState::StoppedQuit, "timer restore quit");
+  if (vm.state() != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s buffer [%s]\n", vm.last_error().c_str(), host.buffer.c_str());
+  }
+  expect(host.buffer.find('R') != std::string::npos, "restore inside the timer resumes after save");
+  expect(host.buffer.find('S') == std::string::npos, "the abandoned read does not print S");
+  expect(global_at(vm, 2) == 7, "the call after restore stores its result");
+  expect(global_at(vm, 0) == 2, "restore stored 2");
+}
+
 int run_v4_opcode_tests() {
   test_v4_calls();
   test_read_char_and_timed_sread();
@@ -388,5 +476,7 @@ int run_v4_opcode_tests() {
   test_v4_screen_opcodes();
   test_v4_save_restore_and_v3_regression();
   test_v4_screen_session_and_v3_session();
+  test_read_char_eof_stops();
+  test_restore_inside_timer_clears_interrupt();
   return g_fail;
 }

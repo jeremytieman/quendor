@@ -1153,6 +1153,10 @@ void Vm::do_restore(const Instruction& insn) {
         pc_ = resume + 1;
         do_store(store_var, 2);
       }
+      // A restore that ran inside a timed-input routine must not leave that
+      // interrupt active. The next ordinary return would otherwise be stolen
+      // and the PC pulled back to the old read.
+      interrupts_.clear();
     } catch (const std::exception& ex) {
       rollback();
       restore_soft_fail(insn, std::string("restore: ") + ex.what());
@@ -1206,6 +1210,17 @@ void Vm::reset_screen() {
     host_.screen_set_style(0);
     host_.screen_set_buffer_mode(true);
   }
+}
+
+void Vm::sync_screen_to_host() {
+  if (mem_.size() < 1 || mem_.read8(0x00) < 4) {
+    return;
+  }
+  host_.screen_split(screen_.upper_lines);
+  host_.screen_set_window(screen_.window);
+  host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+  host_.screen_set_style(applied_style());
+  host_.screen_set_buffer_mode(screen_.buffer_mode);
 }
 
 int Vm::applied_style() const {
@@ -1310,7 +1325,9 @@ void Vm::do_read_char(const Instruction& insn, const Word* ops, int nops) {
       continue;
     }
     if (rc == 0) {
-      store_key(0);
+      // EOF, not a key and not a timeout. Storing 0 would let a key-wait
+      // loop spin. Stop the machine instead.
+      state_ = RunState::StoppedQuit;
       return;
     }
     if (stream4_) {
@@ -1481,19 +1498,13 @@ void Vm::do_set_cursor(Word line, Word column) {
   if (col > width) {
     col = width;
   }
-  if (screen_.window != 1) {
+  // Standard §8.7.2.3: set_cursor is legal only in the upper window.
+  if (screen_.window != 1 || screen_.upper_lines <= 0) {
     host_.diagnostic("set_cursor outside the upper window");
+    return;
   }
-  if (screen_.window != 1 || row > screen_.upper_lines) {
-    if (row > screen_.upper_lines) {
-      do_split_window(static_cast<Word>(row));
-    }
-    if (screen_.upper_lines > 0 && row > screen_.upper_lines) {
-      row = screen_.upper_lines;
-    }
-    screen_.window = 1;
-    host_.screen_set_window(1);
-    host_.screen_set_style(applied_style());
+  if (row > screen_.upper_lines) {
+    row = screen_.upper_lines;
   }
   screen_.cursor_row = row;
   screen_.cursor_col = col;
@@ -1514,7 +1525,12 @@ void Vm::do_set_text_style(Word style) {
   if (static_cast<int>(header_.version) < 4) {
     return;
   }
-  screen_.style = static_cast<int>(style);
+  // Nonzero styles combine. Zero returns to roman.
+  if (style == 0) {
+    screen_.style = 0;
+  } else {
+    screen_.style |= static_cast<int>(style);
+  }
   host_.screen_set_style(applied_style());
 }
 
