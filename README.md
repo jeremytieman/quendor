@@ -63,7 +63,7 @@ When all four are set, the log says `Quendor signing: release keystore` and `apk
 
 ### Limits of this build
 
-The screen is a scrolling transcript, a status line, and line input. There is no timed input, sound, or graphics. The story view wraps on the screen width; a game that sets the fixed-pitch flag is shown in a monospace font. See [decision 0003](docs/decisions/0003-android-text-view.md) and [decision 0004](docs/decisions/0004-android-quetzal-files.md).
+Versions 1–3 use a scrolling transcript, a status line, and line input. Version 4 drops the status line: the game draws the upper window in a fixed-pitch grid, and the lower window stays a scrolling transcript with bold, italic, reverse, and monospace. Version 4 can ask for a single key and for timed input. There is still no sound or graphics. The lower window wraps on the screen width; a game that sets the fixed-pitch flag is shown in a monospace font. See [decision 0003](docs/decisions/0003-android-text-view.md) and [decision 0004](docs/decisions/0004-android-quetzal-files.md).
 
 ## Hard rules
 
@@ -74,7 +74,7 @@ The screen is a scrolling transcript, a status line, and line input. There is no
 
 ## Status
 
-**Android text MVP:** the shared core links into `hosts/android` (Kotlin, minSdk 26, no Play Services). Open a story with the system file picker, play in a scrolling transcript with a status line, and save or restore through Quetzal. Linux TUI through P3 (Quetzal, status, the hidden score probe) is unchanged.
+**Android 0.5.0:** the shared core links into `hosts/android` (Kotlin, minSdk 26, no Play Services). Open a story with the system file picker. Versions 1–3 play in a scrolling transcript with a status line. Version 4 uses a game-drawn upper window, text styles, single-key input, and timed input. Save and restore go through Quetzal for both. Linux TUI plays the same versions.
 
 ## License
 

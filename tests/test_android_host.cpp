@@ -1,5 +1,6 @@
 #include "android_host.hpp"
 #include "fixture_v3.hpp"
+#include "fixture_v4.hpp"
 #include "utf16_utf8.hpp"
 
 #include "quendor/vm.hpp"
@@ -154,6 +155,68 @@ void test_save_and_bad_restore() {
   expect(cancel_vm.score_probe_count() == 0, "restore does not run the score probe");
 }
 
+void test_v4_upper_window_and_key() {
+  quendor::AndroidHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+  story.at(0x0700);
+  story.var_op(10, {quendor::test::V4Operand{1, 1}});
+  story.var_op(11, {quendor::test::V4Operand{1, 1}});
+  story.var_op(15, {quendor::test::V4Operand{1, 1}, quendor::test::V4Operand{1, 1}});
+  story.var_op(17, {quendor::test::V4Operand{1, 2}});
+  story.var_op(5, {quendor::test::V4Operand{1, 'H'}});
+  story.var_op(11, {quendor::test::V4Operand{1, 0}});
+  story.var_op(5, {quendor::test::V4Operand{1, 'L'}});
+  story.op0(10);
+  expect(vm.load(story.finish(), &err), "android V4 screen load");
+  expect(vm.run(100) == quendor::RunState::StoppedQuit, "android V4 screen quit");
+  if (vm.state() != quendor::RunState::StoppedQuit) {
+    std::fprintf(stderr, "  err: %s\n", vm.last_error().c_str());
+  }
+  const std::string upper = host.upper_text();
+  expect(!upper.empty() && upper[0] == 'H', "android upper window holds H");
+  expect(host.take_text() == "L", "android lower window holds L and not the upper text");
+  const auto styles = host.upper_style_table();
+  expect(styles.size() >= 2 && (styles[0] & 2) != 0, "android upper window records bold");
+  expect(host.status_left().empty(), "android V4 does not draw a status line");
+
+  std::uint16_t key = 0;
+  host.key_fn = [](std::uint16_t& zscii, int) {
+    zscii = 65;
+    return 1;
+  };
+  expect(host.read_key(key, 5) == 1 && key == 65, "android read_key uses the callback");
+  std::string line;
+  expect(host.read_line_timed(line, 0) == 0, "untimed android read still defers to the IME");
+  host.line_fn = [](std::string& out, int) {
+    out = "look";
+    return 1;
+  };
+  expect(host.read_line_timed(line, 10) == 1 && line == "look", "timed android line uses the callback");
+}
+
+void test_v4_quetzal_callback() {
+  quendor::AndroidHost host;
+  std::vector<std::uint8_t> saved;
+  host.save_fn = [&](const std::vector<std::uint8_t>& data) {
+    saved = data;
+    return true;
+  };
+  quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+  story.at(0x0700);
+  story.op0_store(5, 0x10);
+  story.op0(10);
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "android V4 save load");
+  expect(vm.run(50) == quendor::RunState::StoppedQuit, "android V4 save quit");
+  expect(vm.memory().read16(vm.header().globals) == 1, "android V4 save stores 1");
+  expect(saved.size() >= 12 && std::memcmp(saved.data(), "FORM", 4) == 0 &&
+             std::memcmp(saved.data() + 8, "IFZS", 4) == 0,
+         "android V4 save callback receives Quetzal");
+}
+
 }  // namespace
 
 int run_android_host_tests() {
@@ -161,5 +224,7 @@ int run_android_host_tests() {
   test_host_buffer();
   test_score_probe_stays_off_the_screen();
   test_save_and_bad_restore();
+  test_v4_upper_window_and_key();
+  test_v4_quetzal_callback();
   return g_fail;
 }

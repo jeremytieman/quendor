@@ -13,6 +13,8 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Owns the Z-machine thread. The activity rebinds after rotation.
@@ -32,6 +34,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Increments when a session is restored or a new story loads. Not every turn. */
     val storyStarts = MutableLiveData(0)
     val fixedPitch = MutableLiveData(false)
+    val storyVersion = MutableLiveData(0)
+    val upperText = MutableLiveData("")
     val banner = MutableLiveData<String?>(null)
     val prompt = MutableLiveData<Prompt?>(null)
 
@@ -52,6 +56,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingSave: ByteArray? = null
     private var saveFuture: CompletableFuture<Boolean>? = null
     private var restoreFuture: CompletableFuture<ByteArray?>? = null
+    private var keyFuture: CompletableFuture<Int>? = null
+    private var lineFuture: CompletableFuture<String?>? = null
+    private val spanMarks = ArrayList<StorySpans.Mark>()
+    private var freshMarks = emptyList<StorySpans.Mark>()
+    private var upperSnapshot = ""
 
     init {
         thread.start()
@@ -63,6 +72,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 override fun saveQuetzal(data: ByteArray): Boolean = requestSave(data)
 
                 override fun restoreQuetzal(): ByteArray? = requestRestore()
+
+                override fun awaitKey(timeoutTenths: Int): Int = requestKey(timeoutTenths)
+
+                override fun awaitLine(timeoutTenths: Int): String? = requestLine(timeoutTenths)
             })
             ready = true
         } catch (error: Throwable) {
@@ -93,7 +106,19 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         vm.post { readAndOpen(uri) }
     }
 
+    fun hasKeyWait(): Boolean = synchronized(promptLock) { keyFuture != null }
+
+    fun hasLineWait(): Boolean = synchronized(promptLock) { lineFuture != null }
+
+    fun postKey(zscii: Int) {
+        val future = synchronized(promptLock) { keyFuture }
+        future?.complete(zscii)
+    }
+
     fun submit(line: String) {
+        if (completeWait(line)) {
+            return
+        }
         if (!ready || inputEnabled.value != true) {
             return
         }
@@ -110,7 +135,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 return@post
             }
             val turn = collectTurn()
-            publish(log.append(echo + turn.chunk), turn)
+            val edit = if (turn.clearLower) {
+                spanMarks.clear()
+                log.replace(turn.chunk)
+            } else {
+                log.append(echo + turn.chunk)
+            }
+            publish(edit, turn, lead = if (turn.clearLower) 0 else echo.length)
         }
     }
 
@@ -248,11 +279,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         when (read) {
             null -> main.post { banner.value = text(R.string.open_failed) }
             StoryBytes.Result.TooLarge -> main.post { banner.value = text(R.string.story_too_large) }
-            is StoryBytes.Result.Ok -> openIfV3(read.data)
+            is StoryBytes.Result.Ok -> openIfSupported(read.data)
         }
     }
 
-    private fun openIfV3(bytes: ByteArray) {
+    private fun openIfSupported(bytes: ByteArray) {
         if (bytes.isEmpty()) {
             main.post { banner.value = text(R.string.story_not_zmachine) }
             return
@@ -341,11 +372,15 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
         val screen = store.readScreen()
         val state = engine.state()
+        val version = engine.storyVersion()
         screenLeft = screen?.left ?: engine.statusLeft()
         screenRight = screen?.right ?: engine.statusRight()
         screenFixed = screen?.fixed ?: engine.fixedPitch()
+        upperSnapshot = screen?.upper ?: engine.upperText()
         val edit = log.replace(screen?.text ?: "")
         main.post {
+            storyVersion.value = version
+            upperText.value = upperSnapshot
             transcript.value = edit
             statusLeft.value = screenLeft
             statusRight.value = screenRight
@@ -375,23 +410,34 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         log.replace("")
+        spanMarks.clear()
+        val version = bytes[0].toInt() and 0xFF
+        if (version >= 4) {
+            engine.configureV4(lines = 24, cols = 40)
+        }
         val turn = collectTurn()
-        publish(log.append(turn.chunk).copy(replaceAll = true), turn, newStory = true)
+        publish(log.append(turn.chunk).copy(replaceAll = true), turn, newStory = true, version = version)
     }
 
     private fun collectTurn(): Turn {
         val state = engine.run()
+        val pulled = pullScreen()
         return Turn(
             chunk = Transcript.outputChunk(
-                engine.takeText(),
+                pulled.text,
                 engine.takeDiagnostics(),
                 fatalOf(state),
             ),
+            raw = pulled.text,
+            table = pulled.table,
             left = engine.statusLeft(),
             right = engine.statusRight(),
             fixed = engine.fixedPitch(),
             input = state == RunState.NEED_INPUT,
             blob = engine.exportSession(),
+            upper = pulled.upper,
+            upperTable = pulled.upperTable,
+            clearLower = pulled.clear,
         )
     }
 
@@ -402,13 +448,35 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         return engine.lastError()
     }
 
-    private fun publish(edit: TranscriptLog.Edit, turn: Turn, newStory: Boolean = false) {
+    private fun publish(
+        edit: TranscriptLog.Edit,
+        turn: Turn,
+        newStory: Boolean = false,
+        version: Int? = null,
+        lead: Int = 0,
+    ) {
         screenLeft = turn.left
         screenRight = turn.right
         screenFixed = turn.fixed
+        upperSnapshot = turn.upper
+        if (edit.drop > 0) {
+            val shifted = StorySpans.shift(spanMarks, edit.drop)
+            spanMarks.clear()
+            spanMarks.addAll(shifted)
+        }
+        if (turn.raw.isNotEmpty() && turn.table.isNotEmpty()) {
+            val origin = (edit.text.length - turn.chunk.length).coerceAtLeast(0)
+            spanMarks.addAll(StorySpans.marksFor(origin, turn.raw, turn.table))
+        }
         val sessionOk = turn.blob == null ||
-            store.write(turn.blob, turn.left, turn.right, edit.text, turn.fixed)
+            store.write(turn.blob, turn.left, turn.right, edit.text, turn.fixed, turn.upper)
+        val marks = spanMarks.toList()
         main.post {
+            if (version != null) {
+                storyVersion.value = version
+            }
+            upperText.value = turn.upper
+            freshMarks = marks
             transcript.value = edit
             statusLeft.value = turn.left
             statusRight.value = turn.right
@@ -422,10 +490,119 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun consumeMarks(): List<StorySpans.Mark> = freshMarks
+
     private fun writeScreen() {
         val blob = engine.exportSession() ?: return
-        if (!store.write(blob, screenLeft, screenRight, log.text(), screenFixed)) {
+        if (!store.write(blob, screenLeft, screenRight, log.text(), screenFixed, upperSnapshot)) {
             main.post { banner.value = "Could not write the session." }
+        }
+    }
+
+    private fun pullScreen(): Pulled {
+        return Pulled(
+            text = engine.takeText(),
+            table = engine.takeStyleTable(),
+            upper = engine.upperText(),
+            upperTable = engine.upperStyleTable(),
+            clear = engine.takeLowerClear(),
+        )
+    }
+
+    private fun completeWait(line: String): Boolean {
+        val key = synchronized(promptLock) { keyFuture }
+        if (key != null) {
+            key.complete(if (line.isEmpty()) 13 else line[0].code)
+            return true
+        }
+        val pending = synchronized(promptLock) { lineFuture }
+        if (pending != null) {
+            pending.complete(line)
+            return true
+        }
+        return false
+    }
+
+    private fun showPulled(pulled: Pulled) {
+        if (pulled.clear) {
+            spanMarks.clear()
+            val edit = log.replace(pulled.text)
+            publish(edit, Turn(
+                chunk = pulled.text,
+                left = engine.statusLeft(),
+                right = engine.statusRight(),
+                fixed = engine.fixedPitch(),
+                input = true,
+                blob = null,
+                raw = pulled.text,
+                table = pulled.table,
+                upper = pulled.upper,
+                upperTable = pulled.upperTable,
+                clearLower = true,
+            ))
+            return
+        }
+        if (pulled.text.isEmpty() && pulled.upper == upperSnapshot) {
+            return
+        }
+        val edit = log.append(pulled.text)
+        publish(edit, Turn(
+            chunk = pulled.text,
+            left = engine.statusLeft(),
+            right = engine.statusRight(),
+            fixed = engine.fixedPitch(),
+            input = true,
+            blob = null,
+            raw = pulled.text,
+            table = pulled.table,
+            upper = pulled.upper,
+            upperTable = pulled.upperTable,
+        ))
+    }
+
+    private fun requestKey(timeoutTenths: Int): Int {
+        showPulled(pullScreen())
+        val future = CompletableFuture<Int>()
+        synchronized(promptLock) { keyFuture = future }
+        return try {
+            if (timeoutTenths > 0) {
+                future.get(timeoutTenths * 100L, TimeUnit.MILLISECONDS)
+            } else {
+                future.get()
+            }
+        } catch (_: TimeoutException) {
+            -1
+        } catch (_: Exception) {
+            0
+        } finally {
+            synchronized(promptLock) {
+                if (keyFuture === future) {
+                    keyFuture = null
+                }
+            }
+        }
+    }
+
+    private fun requestLine(timeoutTenths: Int): String? {
+        showPulled(pullScreen())
+        val future = CompletableFuture<String?>()
+        synchronized(promptLock) { lineFuture = future }
+        return try {
+            if (timeoutTenths > 0) {
+                future.get(timeoutTenths * 100L, TimeUnit.MILLISECONDS)
+            } else {
+                future.get()
+            }
+        } catch (_: TimeoutException) {
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            synchronized(promptLock) {
+                if (lineFuture === future) {
+                    lineFuture = null
+                }
+            }
         }
     }
 
@@ -440,6 +617,19 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val fixed: Boolean,
         val input: Boolean,
         val blob: ByteArray?,
+        val raw: String = "",
+        val table: IntArray = IntArray(0),
+        val upper: String = "",
+        val upperTable: IntArray = IntArray(0),
+        val clearLower: Boolean = false,
+    )
+
+    private data class Pulled(
+        val text: String,
+        val table: IntArray,
+        val upper: String,
+        val upperTable: IntArray,
+        val clear: Boolean,
     )
 
     sealed class Prompt {
