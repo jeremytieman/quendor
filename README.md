@@ -38,7 +38,7 @@ Corpus fetch (public allowlist only): `ruby tools/fetch_corpora.rb`.
 
 The text MVP is sideloaded. It is not published on Google Play. Builds from this repository are signed with a stable release key, so a new APK installs over the previous one and keeps saved games and the in-progress session.
 
-The launcher icon is a placeholder called Story Compass. The source drawings are `hosts/android/app/icon-src/ic_launcher_background.svg`, `ic_launcher_foreground.svg`, and `ic_launcher_monochrome.svg`. To swap it, replace those three SVGs and the VectorDrawables of the same names under `hosts/android/app/src/main/res/drawable/`. minSdk is 26, so the adaptive icon in `mipmap-anydpi-v26` is enough and there is no legacy PNG.
+The launcher icon is a glowing `>` and cursor in a dark stone doorway (a retro terminal). The source drawings are `hosts/android/app/icon-src/ic_launcher_background.svg`, `ic_launcher_foreground.svg`, and `ic_launcher_monochrome.svg`. The adaptive icon uses the VectorDrawables of the same names under `hosts/android/app/src/main/res/drawable/`, including the gradients. Legacy `ic_launcher.png` (rounded square, corner radius 20% of the side) and `ic_launcher_round.png` (circle) at mdpi through xxxhdpi are the center 72×72 of the 108×108 background-plus-foreground drawing. To swap the icon, replace the three SVGs, update those three VectorDrawables to match, and rerender the PNGs with `python3 hosts/android/app/icon-src/render_legacy_pngs.py` (needs `cairosvg` and `pillow`). minSdk is 26, so API 26 and later use the adaptive icon; the PNGs cover anything that still reads a density bitmap.
 
 1. Open the GitHub Actions run for the commit you want. The job is **build-android**.
 2. Download the artifact named **quendor-android-debug**.
