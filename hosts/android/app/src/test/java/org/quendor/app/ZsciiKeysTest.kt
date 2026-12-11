@@ -14,6 +14,8 @@ class ZsciiKeysTest {
         assertEquals(129, ZsciiKeys.from(ZsciiKeys.DPAD_UP, 0))
         assertEquals(131, ZsciiKeys.from(ZsciiKeys.DPAD_LEFT, 0))
         assertEquals(0, ZsciiKeys.from(0, 0))
+        assertEquals(155, ZsciiKeys.fromUnicode(0x00E4))
+        assertEquals(0, ZsciiKeys.fromUnicode(0x1F600))
     }
 }
 

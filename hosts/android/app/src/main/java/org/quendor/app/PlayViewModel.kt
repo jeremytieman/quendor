@@ -58,6 +58,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var restoreFuture: CompletableFuture<ByteArray?>? = null
     private var keyFuture: CompletableFuture<Int>? = null
     private var lineFuture: CompletableFuture<String?>? = null
+    private var awaitedLineText = ""
     private val spanMarks = ArrayList<StorySpans.Mark>()
     private var freshMarks = emptyList<StorySpans.Mark>()
     private var upperSnapshot = ""
@@ -75,7 +76,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
                 override fun awaitKey(timeoutTenths: Int): Int = requestKey(timeoutTenths)
 
-                override fun awaitLine(timeoutTenths: Int): String? = requestLine(timeoutTenths)
+                override fun awaitLine(timeoutTenths: Int): Int = requestLine(timeoutTenths)
+
+                override fun awaitedLine(): String = awaitedLineText
             })
             ready = true
         } catch (error: Throwable) {
@@ -250,6 +253,17 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         prompt.value = null
         save?.complete(false)
         restore?.complete(null)
+        val key: CompletableFuture<Int>?
+        val line: CompletableFuture<String?>?
+        synchronized(promptLock) {
+            key = keyFuture
+            keyFuture = null
+            line = lineFuture
+            lineFuture = null
+        }
+        // 0 / null unblocks the VM thread. read_char treats 0 as EOF and stops.
+        key?.complete(0)
+        line?.complete(null)
     }
 
     override fun onCleared() {
@@ -373,6 +387,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val screen = store.readScreen()
         val state = engine.state()
         val version = engine.storyVersion()
+        if (version >= 4) {
+            engine.configureV4(lines = 24, cols = 40)
+        }
         screenLeft = screen?.left ?: engine.statusLeft()
         screenRight = screen?.right ?: engine.statusRight()
         screenFixed = screen?.fixed ?: engine.fixedPitch()
@@ -512,7 +529,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private fun completeWait(line: String): Boolean {
         val key = synchronized(promptLock) { keyFuture }
         if (key != null) {
-            key.complete(if (line.isEmpty()) 13 else line[0].code)
+            val zscii = if (line.isEmpty()) 13 else ZsciiKeys.fromUnicode(line.codePointAt(0))
+            if (zscii != 0) {
+                key.complete(zscii)
+            }
             return true
         }
         val pending = synchronized(promptLock) { lineFuture }
@@ -583,20 +603,26 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun requestLine(timeoutTenths: Int): String? {
+    private fun requestLine(timeoutTenths: Int): Int {
         showPulled(pullScreen())
         val future = CompletableFuture<String?>()
         synchronized(promptLock) { lineFuture = future }
         return try {
-            if (timeoutTenths > 0) {
+            val text = if (timeoutTenths > 0) {
                 future.get(timeoutTenths * 100L, TimeUnit.MILLISECONDS)
             } else {
                 future.get()
             }
+            if (text == null) {
+                0
+            } else {
+                awaitedLineText = text
+                1
+            }
         } catch (_: TimeoutException) {
-            null
+            -1
         } catch (_: Exception) {
-            null
+            0
         } finally {
             synchronized(promptLock) {
                 if (lineFuture === future) {

@@ -196,6 +196,58 @@ void test_v4_upper_window_and_key() {
   expect(host.read_line_timed(line, 10) == 1 && line == "look", "timed android line uses the callback");
 }
 
+void test_v4_style_length_is_utf16() {
+  quendor::AndroidHost host;
+  host.screen_set_style(2);
+  host.print_char(155);
+  host.print_char('!');
+  const std::string text = host.take_text();
+  const auto table = host.take_style_table();
+  expect(text.size() == 3 && static_cast<unsigned char>(text[0]) == 0xC3, "a-diaeresis is two UTF-8 bytes");
+  expect(table.size() == 2 && table[0] == 2 && table[1] == 2,
+         "style length counts UTF-16 units, not UTF-8 bytes");
+}
+
+void test_v4_session_resumes_upper_window() {
+  quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+  story.at(0x0700);
+  story.var_op(10, {quendor::test::V4Operand{1, 1}});
+  story.var_op(11, {quendor::test::V4Operand{1, 1}});
+  story.var_op(15, {quendor::test::V4Operand{1, 1}, quendor::test::V4Operand{1, 1}});
+  story.var_op(4, {quendor::test::V4Operand{0, quendor::test::V4Story::kText},
+                   quendor::test::V4Operand{0, quendor::test::V4Story::kParse}});
+  story.var_op(5, {quendor::test::V4Operand{1, 'H'}});
+  story.op0(10);
+
+  quendor::AndroidHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "resume story load");
+  quendor::Vm::V4Header hdr;
+  hdr.screen_height_lines = 24;
+  hdr.screen_width_chars = 40;
+  hdr.bold = true;
+  hdr.italic = true;
+  hdr.fixed_pitch = true;
+  hdr.timed_input = true;
+  vm.set_v4_header(hdr);
+  expect(vm.run(100) == quendor::RunState::NeedInput, "resume story waits");
+  std::vector<quendor::Byte> blob;
+  expect(vm.export_session(blob, &err), "resume story exports");
+
+  quendor::AndroidHost host2;
+  quendor::Vm vm2(host2);
+  expect(vm2.import_session(blob, &err), "resume story imports into a fresh host");
+  expect(vm2.memory().read8(0x21) == 40, "imported width stays 40");
+  expect(vm2.memory().read8(0x01) == static_cast<quendor::Byte>(0x04 | 0x08 | 0x10 | 0x80),
+         "imported capability bits stay set");
+  expect(host2.upper_lines() == 1, "imported split is replayed to the host");
+  expect(vm2.provide_input("x"), "resume accepts the pending line");
+  expect(vm2.run(100) == quendor::RunState::StoppedQuit, "resume finishes the story");
+  const std::string upper = host2.upper_text();
+  expect(!upper.empty() && upper[0] == 'H', "the next upper-window print is kept");
+}
+
 void test_v4_quetzal_callback() {
   quendor::AndroidHost host;
   std::vector<std::uint8_t> saved;
@@ -225,6 +277,8 @@ int run_android_host_tests() {
   test_score_probe_stays_off_the_screen();
   test_save_and_bad_restore();
   test_v4_upper_window_and_key();
+  test_v4_style_length_is_utf16();
+  test_v4_session_resumes_upper_window();
   test_v4_quetzal_callback();
   return g_fail;
 }

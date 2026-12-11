@@ -4,6 +4,30 @@
 
 namespace quendor {
 
+int utf16_units(const std::string& utf8) {
+  int units = 0;
+  for (std::size_t i = 0; i < utf8.size();) {
+    const auto lead = static_cast<unsigned char>(utf8[i]);
+    if (lead < 0x80) {
+      units += 1;
+      i += 1;
+    } else if ((lead & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
+      units += 1;
+      i += 2;
+    } else if ((lead & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
+      units += 1;
+      i += 3;
+    } else if ((lead & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
+      units += 2;
+      i += 4;
+    } else {
+      units += 1;
+      i += 1;
+    }
+  }
+  return units;
+}
+
 void AndroidHost::append_run(const std::string& text, int style) {
   if (text.empty()) {
     return;
@@ -223,7 +247,7 @@ std::string AndroidHost::take_text() {
   if (!runs_.empty()) {
     for (const Run& run : runs_) {
       style_table_.push_back(run.style);
-      style_table_.push_back(static_cast<int>(run.text.size()));
+      style_table_.push_back(utf16_units(run.text));
       out += run.text;
     }
     runs_.clear();
@@ -276,7 +300,7 @@ std::vector<int> AndroidHost::upper_style_table() const {
       const std::size_t idx = static_cast<std::size_t>(row * cols_ + col);
       const Cell cell = idx < grid_.size() ? grid_[idx] : Cell{};
       out.push_back(cell.style);
-      out.push_back(static_cast<int>(cell.glyph.size()));
+      out.push_back(utf16_units(cell.glyph));
     }
   }
   return out;

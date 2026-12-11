@@ -23,6 +23,7 @@ struct Engine {
   jmethodID restore_mid = nullptr;
   jmethodID key_mid = nullptr;
   jmethodID line_mid = nullptr;
+  jmethodID line_text_mid = nullptr;
 
   Engine() : vm(host) {
     host.save_fn = [this](const std::vector<std::uint8_t>& data) { return call_save(data); };
@@ -62,8 +63,14 @@ struct Engine {
       }
     }
     if (line_mid == nullptr) {
-      line_mid = jni->GetMethodID(cls, "onAwaitLine", "(I)Ljava/lang/String;");
+      line_mid = jni->GetMethodID(cls, "onAwaitLine", "(I)I");
       if (line_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    if (line_text_mid == nullptr) {
+      line_text_mid = jni->GetMethodID(cls, "onAwaitLineText", "()Ljava/lang/String;");
+      if (line_text_mid == nullptr) {
         jni->ExceptionClear();
       }
     }
@@ -146,13 +153,24 @@ struct Engine {
     if (env == nullptr || self == nullptr || line_mid == nullptr) {
       return 0;
     }
-    jobject result = env->CallObjectMethod(self, line_mid, static_cast<jint>(timeout_tenths));
+    const jint status = env->CallIntMethod(self, line_mid, static_cast<jint>(timeout_tenths));
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return 0;
+    }
+    if (status < 0) {
+      return -1;
+    }
+    if (status == 0 || line_text_mid == nullptr) {
+      return 0;
+    }
+    jobject result = env->CallObjectMethod(self, line_text_mid);
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
       return 0;
     }
     if (result == nullptr) {
-      return -1;
+      return 0;
     }
     auto* text = static_cast<jstring>(result);
     const char* chars = env->GetStringUTFChars(text, nullptr);

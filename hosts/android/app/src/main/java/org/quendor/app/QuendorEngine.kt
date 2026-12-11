@@ -20,8 +20,13 @@ class QuendorEngine {
          */
         fun awaitKey(timeoutTenths: Int): Int
 
-        /** The line, or null when [timeoutTenths] elapses. */
-        fun awaitLine(timeoutTenths: Int): String?
+        /**
+         * 1 and the text from [awaitedLine] when the player sent a line,
+         * -1 on timeout, 0 when the wait was cancelled.
+         */
+        fun awaitLine(timeoutTenths: Int): Int
+
+        fun awaitedLine(): String
     }
 
     private var handle: Long = 0
@@ -104,7 +109,10 @@ class QuendorEngine {
     fun onAwaitKey(timeoutTenths: Int): Int = host?.awaitKey(timeoutTenths) ?: 0
 
     @Keep
-    fun onAwaitLine(timeoutTenths: Int): String? = host?.awaitLine(timeoutTenths)
+    fun onAwaitLine(timeoutTenths: Int): Int = host?.awaitLine(timeoutTenths) ?: 0
+
+    @Keep
+    fun onAwaitLineText(): String = host?.awaitedLine().orEmpty()
 
     private external fun nativeCreate(): Long
 
