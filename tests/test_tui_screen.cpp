@@ -1,4 +1,6 @@
 #include "fixture_v3.hpp"
+#include "fixture_v4.hpp"
+#include "keys.hpp"
 #include "word_wrap.hpp"
 
 #include <cerrno>
@@ -280,6 +282,29 @@ int run_tui_screen_tests() {
     const std::string ae = quendor::zscii_to_utf8(155);
     expect(ae.size() == 2, "ZSCII a-diaeresis is two UTF-8 bytes");
     expect(out == "a" + ae + "b\nc\n", "a multibyte character counts as one column");
+
+    out.clear();
+    width = 10;
+    quendor::WordWrap raw([&] { return width; }, [&](std::string_view s) { out.append(s); });
+    raw.set_buffered(false);
+    feed(raw, "hello world");
+    raw.newline();
+    expect(out == "hello worl\nd\n", "buffer_mode off hard-wraps at the width");
+  }
+
+  {
+    int used = 0;
+    const unsigned char up[] = {27, '[', 'A'};
+    expect(quendor::zscii_from_key(up, 3, used) == 129 && used == 3, "cursor up is ZSCII 129");
+    const unsigned char cr[] = {'\r'};
+    expect(quendor::zscii_from_key(cr, 1, used) == 13 && used == 1, "CR is ZSCII 13");
+    const unsigned char del[] = {127};
+    expect(quendor::zscii_from_key(del, 1, used) == 8, "DEL is ZSCII delete");
+    const unsigned char aye[] = {'A'};
+    expect(quendor::zscii_from_key(aye, 1, used) == 'A', "a letter is itself");
+    expect(std::string(quendor::ansi_text_style(0)) == "\033[0m", "roman style resets");
+    expect(std::string(quendor::ansi_text_style(2)) == "\033[0;1m", "bold style");
+    expect(std::string(quendor::ansi_text_style(1 | 4)) == "\033[0;3;7m", "italic reverse combines");
   }
 
 #ifdef QUENDOR_TUI_PATH
@@ -336,6 +361,53 @@ int run_tui_screen_tests() {
 
   ::unlink(hello_path);
   ::unlink(sread_path);
+
+  {
+    quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+    story.at(0x0700);
+    story.var_op(10, {quendor::test::V4Operand{1, 1}});
+    story.var_op(11, {quendor::test::V4Operand{1, 1}});
+    story.var_op(15, {quendor::test::V4Operand{1, 1}, quendor::test::V4Operand{1, 1}});
+    story.var_op(17, {quendor::test::V4Operand{1, 2}});
+    story.var_op(5, {quendor::test::V4Operand{1, 'H'}});
+    story.var_op(5, {quendor::test::V4Operand{1, 'i'}});
+    story.var_op(11, {quendor::test::V4Operand{1, 0}});
+    story.var_op(5, {quendor::test::V4Operand{1, 'L'}});
+    story.op0(10);
+    char path[] = "/tmp/quendor-v4-screen-XXXXXX";
+    expect(write_story(story.finish(), path), "write V4 screen story");
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run", "--no-save-prompt", path, nullptr};
+    int status = -1;
+    const std::string out = run_tui(argv, 0, &status);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "V4 screen story exits 0");
+    expect(out.find("\033[1;24r\033[24;1H") != std::string::npos,
+           "V4 screen starts with no status row");
+    expect(out.find("\033[2;1H") == std::string::npos, "V4 does not home the V3 transcript cursor");
+    expect(out.find("\033[0;1mH") != std::string::npos, "V4 upper window shows bold H");
+    expect(out.find("\033[0;1mi") != std::string::npos, "V4 upper window shows bold i");
+    expect(out.find("\033[0;1mL") != std::string::npos, "V4 lower window shows L");
+    ::unlink(path);
+  }
+
+  {
+    quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+    story.routine_header(0x0800, 0);
+    story.op0(0);
+    story.at(0x0700);
+    story.var_op(22, {quendor::test::V4Operand{1, 1}, quendor::test::V4Operand{1, 2},
+                      quendor::test::V4Operand{0, 0x0200}},
+                 0x10);
+    story.var_op(5, {quendor::test::V4Operand{1, 'T'}});
+    story.op0(10);
+    char path[] = "/tmp/quendor-v4-timed-XXXXXX";
+    expect(write_story(story.finish(), path), "write V4 timed story");
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run", "--no-save-prompt", path, nullptr};
+    int status = -1;
+    const std::string out = run_tui(argv, 0, &status);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "V4 timed read_char exits 0");
+    expect(out.find('T') != std::string::npos, "V4 timeout routine lets the story continue");
+    ::unlink(path);
+  }
 #else
   std::printf("ok: tui screen tests skipped (no tui binary)\n");
 #endif
