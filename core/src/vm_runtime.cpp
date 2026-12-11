@@ -91,6 +91,7 @@ void Vm::apply_rst_header_fields() {
 void Vm::set_v4_header(V4Header header) {
   v4_header_ = header;
   apply_v4_header();
+  note_screen_size();
 }
 
 void Vm::apply_v4_header() {
@@ -178,7 +179,9 @@ void Vm::reset() {
   pending_sread_ = false;
   pending_text_ = 0;
   pending_parse_ = 0;
+  interrupts_.clear();
   apply_rst_header_fields();
+  reset_screen();
   if (header_.version == ZVersion::V6) {
     pc_ = 0;
     do_call(static_cast<Word>(header_.initial_pc), nullptr, 0, true, 0);
@@ -342,6 +345,13 @@ void Vm::do_return(Word value) {
     fail("return from initial environment (illegal)");
     return;
   }
+  if (!interrupts_.empty() && interrupts_.back().active &&
+      stack_.frame_count() == interrupts_.back().depth) {
+    stack_.pop_frame();
+    interrupts_.back().result = value;
+    interrupts_.back().active = false;
+    return;
+  }
   const CallFrame frame = stack_.pop_frame();
   pc_ = frame.return_pc;
   if (!frame.discard_result) {
@@ -399,7 +409,13 @@ void Vm::print_zscii(Word z) {
     return;
   }
   if (stream1_) {
+    if (static_cast<int>(header_.version) >= 4 && screen_.window == 1) {
+      host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+    }
     host_.print_char(z);
+    if (static_cast<int>(header_.version) >= 4) {
+      advance_cursor(z);
+    }
   }
   if (stream2_on()) {
     host_.transcript_char(z);
@@ -616,6 +632,7 @@ Vm::VmSnapshot Vm::take_snapshot() const {
   snap.pending_sread = pending_sread_;
   snap.pending_text = pending_text_;
   snap.pending_parse = pending_parse_;
+  snap.screen = screen_;
   return snap;
 }
 
@@ -640,6 +657,7 @@ void Vm::restore_snapshot(const VmSnapshot& snap) {
   pending_sread_ = snap.pending_sread;
   pending_text_ = snap.pending_text;
   pending_parse_ = snap.pending_parse;
+  screen_ = snap.screen;
 }
 
 void Vm::probe_score_max(Word text_buf, Word parse_buf) {
@@ -710,7 +728,7 @@ std::string Vm::rng_fingerprint() const {
   return out;
 }
 
-void Vm::do_sread(Word text_buf, Word parse_buf) {
+void Vm::do_sread(Word text_buf, Word parse_buf, Word time, Word routine) {
   if (probe_active_) {
     end_probe();
     return;
@@ -720,15 +738,45 @@ void Vm::do_sread(Word text_buf, Word parse_buf) {
   if (ver <= 3) {
     update_status_line();
   }
-  std::string line;
-  if (!host_.read_line(line)) {
-    pending_sread_ = true;
-    pending_text_ = text_buf;
-    pending_parse_ = parse_buf;
-    state_ = RunState::NeedInput;
+  const bool timed = ver >= 4 && time != 0 && routine != 0;
+  if (!timed) {
+    std::string line;
+    if (!host_.read_line(line)) {
+      pending_sread_ = true;
+      pending_text_ = text_buf;
+      pending_parse_ = parse_buf;
+      state_ = RunState::NeedInput;
+      return;
+    }
+    finish_sread(text_buf, parse_buf, line);
     return;
   }
-  finish_sread(text_buf, parse_buf, line);
+
+  std::string line;
+  for (;;) {
+    const int rc = host_.read_line_timed(line, static_cast<int>(time));
+    if (rc < 0) {
+      Word result = 0;
+      if (!call_interrupt(routine, result)) {
+        return;
+      }
+      if (result != 0) {
+        finish_sread(text_buf, parse_buf, "");
+        return;
+      }
+      host_.redraw_input(line);
+      continue;
+    }
+    if (rc == 0) {
+      pending_sread_ = true;
+      pending_text_ = text_buf;
+      pending_parse_ = parse_buf;
+      state_ = RunState::NeedInput;
+      return;
+    }
+    finish_sread(text_buf, parse_buf, line);
+    return;
+  }
 }
 
 void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line) {
@@ -1058,6 +1106,7 @@ void Vm::do_restore(const Instruction& insn) {
     const Word old_pending_parse = pending_parse_;
     const bool old_stream1 = stream1_;
     const bool old_stream4 = stream4_;
+    const ScreenState old_screen = screen_;
 
     auto rollback = [&]() {
       for (Address a = 0; a < dyn_len; ++a) {
@@ -1074,6 +1123,7 @@ void Vm::do_restore(const Instruction& insn) {
       pending_parse_ = old_pending_parse;
       stream1_ = old_stream1;
       stream4_ = old_stream4;
+      screen_ = old_screen;
     };
 
     try {
@@ -1089,6 +1139,9 @@ void Vm::do_restore(const Instruction& insn) {
       apply_rst_header_fields();
       header_ = parse_header(mem_);
       objects_.reset(&mem_, &header_);
+      // The save has no screen. Collapse to the lower window (V3 rule in
+      // spec §10.3; V4 has no saved grid either).
+      reset_screen();
       pending_sread_ = false;
       stream3_.clear();
       state_ = RunState::Running;
@@ -1112,6 +1165,369 @@ void Vm::do_restore(const Instruction& insn) {
   } catch (...) {
     restore_soft_fail(insn, "restore: failed");
   }
+}
+
+void Vm::note_screen_size() {
+  if (mem_.size() < 1 || mem_.read8(0x00) < 4) {
+    return;
+  }
+  const int rows = v4_header_.screen_height_lines == 0 ? 24 : v4_header_.screen_height_lines;
+  const int cols = v4_header_.screen_width_chars == 0 ? 80 : v4_header_.screen_width_chars;
+  if (screen_.window == 0 && screen_.cursor_row == screen_.rows) {
+    screen_.cursor_row = rows;
+  }
+  screen_.rows = rows;
+  screen_.cols = cols;
+}
+
+void Vm::reset_screen() {
+  const int ver = (mem_.size() < 1) ? 0 : mem_.read8(0x00);
+  screen_.rows = 24;
+  screen_.cols = 80;
+  if (ver >= 4) {
+    if (v4_header_.screen_height_lines != 0) {
+      screen_.rows = v4_header_.screen_height_lines;
+    }
+    if (v4_header_.screen_width_chars != 0) {
+      screen_.cols = v4_header_.screen_width_chars;
+    }
+  }
+  screen_.upper_lines = 0;
+  screen_.window = 0;
+  screen_.cursor_row = screen_.rows;
+  screen_.cursor_col = 1;
+  screen_.style = 0;
+  screen_.buffer_mode = true;
+  if (ver >= 4) {
+    host_.screen_erase_window(-1);
+    host_.screen_split(0);
+    host_.screen_set_window(0);
+    host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+    host_.screen_set_style(0);
+    host_.screen_set_buffer_mode(true);
+  }
+}
+
+int Vm::applied_style() const {
+  if (screen_.window == 1) {
+    return screen_.style | 8;
+  }
+  return screen_.style;
+}
+
+void Vm::advance_cursor(Word zscii) {
+  if (zscii == 0) {
+    return;
+  }
+  const int width = screen_.cols > 0 ? screen_.cols : 80;
+  if (screen_.window == 1) {
+    if (zscii == 13) {
+      screen_.cursor_col = 1;
+      if (screen_.upper_lines > 0 && screen_.cursor_row < screen_.upper_lines) {
+        ++screen_.cursor_row;
+      }
+      return;
+    }
+    ++screen_.cursor_col;
+    if (screen_.cursor_col > width) {
+      screen_.cursor_col = 1;
+      if (screen_.upper_lines > 0 && screen_.cursor_row < screen_.upper_lines) {
+        ++screen_.cursor_row;
+      }
+    }
+    return;
+  }
+  if (zscii == 13) {
+    screen_.cursor_col = 1;
+    return;
+  }
+  if (screen_.cursor_col < width) {
+    ++screen_.cursor_col;
+  }
+}
+
+bool Vm::call_interrupt(Word packed, Word& result) {
+  result = 0;
+  if (packed == 0 || state_ != RunState::Running) {
+    return state_ == RunState::Running;
+  }
+  const Address saved_pc = pc_;
+  const std::size_t mark = interrupts_.size();
+  InterruptFrame frame;
+  frame.depth = stack_.frame_count() + 1;
+  frame.active = true;
+  interrupts_.push_back(frame);
+  do_call(packed, nullptr, 0, true, 0);
+  while (interrupts_.size() > mark && interrupts_.back().active && state_ == RunState::Running) {
+    try {
+      step();
+    } catch (const std::exception& ex) {
+      fail(ex.what());
+      break;
+    }
+  }
+  if (interrupts_.size() <= mark) {
+    return false;
+  }
+  result = interrupts_.back().result;
+  interrupts_.pop_back();
+  if (state_ != RunState::Running) {
+    return false;
+  }
+  pc_ = saved_pc;
+  return true;
+}
+
+void Vm::do_read_char(const Instruction& insn, const Word* ops, int nops) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (nops > 0 && ops[0] != 1) {
+    host_.diagnostic("read_char: first operand is not 1");
+  }
+  const Word time = (nops > 1) ? ops[1] : 0;
+  const Word routine = (nops > 2) ? ops[2] : 0;
+  const bool timed = time != 0 && routine != 0;
+  auto store_key = [&](Word key) {
+    if (insn.has_store) {
+      do_store(insn.store_var, key);
+    }
+  };
+  for (;;) {
+    std::uint16_t key = 0;
+    const int rc = host_.read_key(key, timed ? static_cast<int>(time) : 0);
+    if (rc < 0) {
+      Word result = 0;
+      if (!call_interrupt(routine, result)) {
+        return;
+      }
+      if (result != 0) {
+        store_key(0);
+        return;
+      }
+      host_.redraw_input("");
+      continue;
+    }
+    if (rc == 0) {
+      store_key(0);
+      return;
+    }
+    if (stream4_) {
+      host_.record_input_char(key);
+    }
+    store_key(key);
+    return;
+  }
+}
+
+void Vm::do_scan_table(const Instruction& insn, const Word* ops, int nops) {
+  const Word needle = (nops > 0) ? ops[0] : 0;
+  const Word table = (nops > 1) ? ops[1] : 0;
+  const Word len = (nops > 2) ? ops[2] : 0;
+  const Word form = (nops > 3) ? ops[3] : static_cast<Word>(0x82);
+  const bool words = (form & 0x80) != 0;
+  int field = static_cast<int>(form & 0x7F);
+  if (field == 0) {
+    field = words ? 2 : 1;
+  }
+  Address found = 0;
+  for (Word i = 0; i < len; ++i) {
+    const Address addr = static_cast<Address>(table) +
+                         static_cast<Address>(i) * static_cast<Address>(field);
+    if (words) {
+      if (addr + 1 >= mem_.size()) {
+        break;
+      }
+      if (mem_.read16(addr) == needle) {
+        found = addr;
+        break;
+      }
+    } else {
+      if (addr >= mem_.size()) {
+        break;
+      }
+      if (mem_.read8(addr) == static_cast<Byte>(needle & 0xFF)) {
+        found = addr;
+        break;
+      }
+    }
+  }
+  if (insn.has_store) {
+    do_store(insn.store_var, static_cast<Word>(found & 0xFFFF));
+  }
+  do_branch(insn, found != 0);
+}
+
+void Vm::do_split_window(Word lines) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  int n = static_cast<int>(lines);
+  if (n < 0) {
+    n = 0;
+  }
+  const int limit = (screen_.rows <= 0 || screen_.rows == 255) ? 255 : screen_.rows;
+  if (n > limit) {
+    n = limit;
+  }
+  screen_.upper_lines = n;
+  if (screen_.window == 1 && n > 0 && screen_.cursor_row > n) {
+    screen_.cursor_row = n;
+    host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+  }
+  host_.screen_split(n);
+}
+
+void Vm::do_set_window(Word window) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  if (window > 1) {
+    host_.diagnostic("set_window: window out of range");
+    return;
+  }
+  screen_.window = static_cast<int>(window);
+  if (window == 0) {
+    screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
+    screen_.cursor_col = 1;
+  } else {
+    screen_.cursor_row = 1;
+    screen_.cursor_col = 1;
+  }
+  host_.screen_set_window(screen_.window);
+  host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+  host_.screen_set_style(applied_style());
+}
+
+void Vm::do_erase_window(std::int16_t window) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  if (window == -1) {
+    screen_.upper_lines = 0;
+    screen_.window = 0;
+    screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
+    screen_.cursor_col = 1;
+    host_.screen_erase_window(-1);
+    host_.screen_split(0);
+    host_.screen_set_window(0);
+    host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+    host_.screen_set_style(applied_style());
+    return;
+  }
+  if (window == -2) {
+    host_.screen_erase_window(-2);
+    return;
+  }
+  if (window == 0) {
+    host_.screen_erase_window(0);
+    if (screen_.window == 0) {
+      screen_.cursor_col = 1;
+    }
+    return;
+  }
+  if (window == 1) {
+    host_.screen_erase_window(1);
+    return;
+  }
+  host_.diagnostic("erase_window: window out of range");
+}
+
+void Vm::do_erase_line(Word value) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  if (value != 1) {
+    host_.diagnostic("erase_line: only value 1 is legal in V4");
+    return;
+  }
+  host_.screen_erase_line();
+}
+
+void Vm::do_set_cursor(Word line, Word column) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  int row = static_cast<int>(line);
+  int col = static_cast<int>(column);
+  if (row < 1) {
+    row = 1;
+  }
+  if (col < 1) {
+    col = 1;
+  }
+  const int width = screen_.cols > 0 && screen_.cols != 255 ? screen_.cols : 80;
+  if (col > width) {
+    col = width;
+  }
+  if (screen_.window != 1) {
+    host_.diagnostic("set_cursor outside the upper window");
+  }
+  if (screen_.window != 1 || row > screen_.upper_lines) {
+    if (row > screen_.upper_lines) {
+      do_split_window(static_cast<Word>(row));
+    }
+    if (screen_.upper_lines > 0 && row > screen_.upper_lines) {
+      row = screen_.upper_lines;
+    }
+    screen_.window = 1;
+    host_.screen_set_window(1);
+    host_.screen_set_style(applied_style());
+  }
+  screen_.cursor_row = row;
+  screen_.cursor_col = col;
+  host_.screen_set_cursor(row, col);
+}
+
+void Vm::do_get_cursor(Word array) {
+  const Address base = array;
+  mem_.write16_game(base, static_cast<Word>(screen_.cursor_row));
+  mem_.write16_game(base + 2, static_cast<Word>(screen_.cursor_col));
+}
+
+void Vm::do_set_text_style(Word style) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  screen_.style = static_cast<int>(style);
+  host_.screen_set_style(applied_style());
+}
+
+void Vm::do_buffer_mode(Word flag) {
+  if (probe_active_) {
+    end_probe();
+    return;
+  }
+  if (static_cast<int>(header_.version) < 4) {
+    return;
+  }
+  screen_.buffer_mode = flag != 0;
+  host_.screen_set_buffer_mode(screen_.buffer_mode);
 }
 
 }  // namespace quendor

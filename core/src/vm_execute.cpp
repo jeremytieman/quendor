@@ -340,8 +340,9 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 3:
         objects_.put_prop(ops[0], ops[1], ops[2]);
         return;
-      case 4:  // sread
-        do_sread(ops[0], (nops > 1) ? ops[1] : 0);
+      case 4:  // sread / read
+        do_sread(ops[0], (nops > 1) ? ops[1] : 0, (nops > 2) ? ops[2] : 0,
+                 (nops > 3) ? ops[3] : 0);
         return;
       case 0x1b: {  // tokenise (VAR:251) — 03b §11.1.6
         const Word text = (nops > 0) ? ops[0] : 0;
@@ -369,11 +370,36 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         write_var(var, val);
         return;
       }
-      case 10:  // split_window — later
+      case 10:  // split_window
+        do_split_window((nops > 0) ? ops[0] : 0);
+        return;
       case 11:  // set_window
-        if (probe_active_) {
-          end_probe();
-        }
+        do_set_window((nops > 0) ? ops[0] : 0);
+        return;
+      case 12: {  // call_vs2
+        const Word packed = (nops > 0) ? ops[0] : 0;
+        const Word* args = (nops > 1) ? ops + 1 : nullptr;
+        const int nargs = (nops > 1) ? nops - 1 : 0;
+        do_call(packed, args, nargs, false, insn.store_var);
+        return;
+      }
+      case 13:  // erase_window
+        do_erase_window(signed16((nops > 0) ? ops[0] : 0));
+        return;
+      case 14:  // erase_line
+        do_erase_line((nops > 0) ? ops[0] : 0);
+        return;
+      case 15:  // set_cursor
+        do_set_cursor((nops > 0) ? ops[0] : 0, (nops > 1) ? ops[1] : 0);
+        return;
+      case 16:  // get_cursor
+        do_get_cursor((nops > 0) ? ops[0] : 0);
+        return;
+      case 17:  // set_text_style
+        do_set_text_style((nops > 0) ? ops[0] : 0);
+        return;
+      case 18:  // buffer_mode
+        do_buffer_mode((nops > 0) ? ops[0] : 0);
         return;
       case 19: {  // output_stream
         const auto num = signed16(ops[0]);
@@ -381,11 +407,17 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         output_stream_op(num, table);
         return;
       }
-      case 20:  // input_stream — later
-      case 21:  // sound_effect
+      case 20:  // input_stream — keyboard only in this stage
+      case 21:  // sound_effect — accepted and ignored (decision 0007)
         if (probe_active_) {
           end_probe();
         }
+        return;
+      case 22:  // read_char
+        do_read_char(insn, ops, nops);
+        return;
+      case 23:  // scan_table
+        do_scan_table(insn, ops, nops);
         return;
       case 25: {  // call_vn
         const Word packed = ops[0];

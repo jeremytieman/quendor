@@ -77,8 +77,11 @@ bool opcode_stores(OpCount count, Byte opcode, ZVersion ver) {
           return false;
       }
     case OpCount::ZeroOP:
-      // catch (V5+) stores via opcode 9 — handled as special; 0OP table has no store
-      // except catch which uses store in V5. Spec: catch is 0OP that stores.
+      // save/restore store a result in V4. V1–3 branch. V5+ uses EXT.
+      if ((opcode == 5 || opcode == 6) && v == 4) {
+        return true;
+      }
+      // catch (V5+) stores via opcode 9.
       return (opcode == 9 && v >= 5);
     case OpCount::VAR:
       switch (opcode) {
