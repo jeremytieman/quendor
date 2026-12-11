@@ -87,8 +87,8 @@ class SessionStore(private val dir: File) {
         val parent = dest.parentFile ?: return false
         parent.mkdirs()
         val tmp = File(parent, dest.name + ".tmp")
-        tmp.writeBytes(bytes)
         try {
+            tmp.writeBytes(bytes)
             try {
                 Files.move(
                     tmp.toPath(),

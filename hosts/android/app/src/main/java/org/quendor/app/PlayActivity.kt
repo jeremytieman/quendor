@@ -36,11 +36,13 @@ class PlayActivity : AppCompatActivity() {
 
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pickerOpen = false
+        val dialogFollows = uri != null && model.hasStory.value == true
+        ignoreHide = CommandInput.ignoreHideAfterPicker(dialogFollows)
         if (uri == null) {
-            requestIme(CommandInput.ShowWhen.OverlayReturn)
+            restoreImeAfterOverlay()
             return@registerForActivityResult
         }
-        if (model.hasStory.value == true) {
+        if (dialogFollows) {
             confirmReplace(uri)
         } else {
             beginOpen(uri)
@@ -194,6 +196,7 @@ class PlayActivity : AppCompatActivity() {
                 wanted = imeWanted,
                 fieldFocused = binding.command.hasFocus(),
                 hiddenByUser = model.imeHiddenByUser(),
+                dialogHolding = overlayUp(),
             ),
         )
         outState.putBoolean(STATE_IME_HIDDEN, model.imeHiddenByUser())
@@ -317,7 +320,7 @@ class PlayActivity : AppCompatActivity() {
         created.setOnDismissListener {
             if (dialog === created) {
                 dialog = null
-                requestIme(CommandInput.ShowWhen.OverlayReturn)
+                restoreImeAfterOverlay()
             }
         }
         dialog = created
@@ -331,8 +334,14 @@ class PlayActivity : AppCompatActivity() {
         current.setOnDismissListener(null)
         current.dismiss()
         if (restoreIme) {
-            requestIme(CommandInput.ShowWhen.OverlayReturn)
+            restoreImeAfterOverlay()
         }
+    }
+
+    private fun restoreImeAfterOverlay() {
+        val reason = pendingShow ?: CommandInput.ShowWhen.OverlayReturn
+        pendingShow = null
+        requestIme(reason)
     }
 
     private fun sendCommand() {
@@ -374,7 +383,7 @@ class PlayActivity : AppCompatActivity() {
         }
         imeWanted = true
         if (!resumed || overlayUp()) {
-            if (!resumed && !overlayUp()) {
+            if (CommandInput.shouldStashShow(resumed)) {
                 pendingShow = reason
             }
             return
