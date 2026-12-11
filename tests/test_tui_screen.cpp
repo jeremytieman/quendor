@@ -178,6 +178,95 @@ std::string run_tui(const char* const* argv, int signal_after_enter, int* status
   return out;
 }
 
+// Shrink the terminal while the story is waiting for a line, then send Enter.
+std::string run_tui_shrink(const char* const* argv, int* status_out) {
+  int master = -1;
+  int slave = -1;
+  if (!open_pty(&master, &slave)) {
+    if (status_out) {
+      *status_out = -1;
+    }
+    return {};
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(master);
+    ::close(slave);
+    if (status_out) {
+      *status_out = -1;
+    }
+    return {};
+  }
+  if (pid == 0) {
+    ::close(master);
+    ::setsid();
+    ::ioctl(slave, TIOCSCTTY, 0);
+    ::dup2(slave, STDIN_FILENO);
+    ::dup2(slave, STDOUT_FILENO);
+    ::dup2(slave, STDERR_FILENO);
+    if (slave > STDERR_FILENO) {
+      ::close(slave);
+    }
+    ::execv(argv[0], const_cast<char* const*>(argv));
+    _exit(127);
+  }
+  ::close(slave);
+  const int flags = ::fcntl(master, F_GETFL, 0);
+  ::fcntl(master, F_SETFL, flags | O_NONBLOCK);
+
+  std::string out;
+  int status = -1;
+  bool shrunk = false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline) {
+    int st = 0;
+    const pid_t w = ::waitpid(pid, &st, WNOHANG);
+    char buf[2048];
+    const ssize_t n = ::read(master, buf, sizeof(buf));
+    if (n > 0) {
+      out.append(buf, buf + n);
+    }
+    if (!shrunk && out.find("\033[0;1mH") != std::string::npos) {
+      struct winsize ws;
+      std::memset(&ws, 0, sizeof(ws));
+      ws.ws_row = 24;
+      ws.ws_col = 20;
+      ::ioctl(master, TIOCSWINSZ, &ws);
+      ::kill(pid, SIGWINCH);
+      const char enter = '\n';
+      ::write(master, &enter, 1);
+      shrunk = true;
+    }
+    if (w == pid) {
+      status = st;
+      break;
+    }
+    struct pollfd pfd;
+    std::memset(&pfd, 0, sizeof(pfd));
+    pfd.fd = master;
+    pfd.events = POLLIN;
+    ::poll(&pfd, 1, 30);
+  }
+  if (status == -1) {
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
+  }
+  for (;;) {
+    char buf[2048];
+    const ssize_t n = ::read(master, buf, sizeof(buf));
+    if (n > 0) {
+      out.append(buf, buf + n);
+    } else {
+      break;
+    }
+  }
+  ::close(master);
+  if (status_out) {
+    *status_out = status;
+  }
+  return out;
+}
+
 }  // namespace
 
 void feed(quendor::WordWrap& wrap, const std::string& text) {
@@ -406,6 +495,28 @@ int run_tui_screen_tests() {
     const std::string out = run_tui(argv, 0, &status);
     expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "V4 timed read_char exits 0");
     expect(out.find('T') != std::string::npos, "V4 timeout routine lets the story continue");
+    ::unlink(path);
+  }
+
+  {
+    quendor::test::V4Story story(0x0A00, 0x0600, 0x0700);
+    story.at(0x0700);
+    story.var_op(10, {quendor::test::V4Operand{1, 1}});
+    story.var_op(11, {quendor::test::V4Operand{1, 1}});
+    story.var_op(15, {quendor::test::V4Operand{1, 1}, quendor::test::V4Operand{1, 1}});
+    story.var_op(17, {quendor::test::V4Operand{1, 2}});
+    story.var_op(5, {quendor::test::V4Operand{1, 'H'}});
+    story.var_op(11, {quendor::test::V4Operand{1, 0}});
+    story.var_op(4, {quendor::test::V4Operand{0, quendor::test::V4Story::kText},
+                     quendor::test::V4Operand{0, quendor::test::V4Story::kParse}});
+    story.op0(10);
+    char path[] = "/tmp/quendor-v4-shrink-XXXXXX";
+    expect(write_story(story.finish(), path), "write V4 shrink story");
+    const char* argv[] = {QUENDOR_TUI_PATH, "--run", "--no-save-prompt", path, nullptr};
+    int status = -1;
+    const std::string out = run_tui_shrink(argv, &status);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0, "shrinking the window still exits 0");
+    expect(out.find("\033[0;1mH") != std::string::npos, "the upper window survives the shrink");
     ::unlink(path);
   }
 #else

@@ -29,6 +29,8 @@ namespace {
 
 volatile sig_atomic_t g_winch_pending = 0;
 volatile sig_atomic_t g_term_dirty = 0;
+volatile sig_atomic_t g_raw_on = 0;
+termios g_saved_termios{};
 
 // Exact teardown, in order: scroll region, attributes, cursor, alternate screen.
 // write() only — safe to call from a signal handler. Idempotent.
@@ -47,6 +49,12 @@ void block_fatal_signals(sigset_t* old) {
 void restore_terminal() {
   sigset_t old;
   block_fatal_signals(&old);
+  // Also runs from the fatal-signal handler. Put the tty back before the
+  // process dies so the shell is not left with echo off.
+  if (g_raw_on) {
+    g_raw_on = 0;
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
+  }
   if (g_term_dirty) {
     g_term_dirty = 0;
     const ssize_t n = ::write(STDOUT_FILENO, kTeardown, sizeof(kTeardown) - 1);
@@ -85,9 +93,11 @@ class RawInput {
     next.c_lflag &= ~(ICANON | ECHO);
     next.c_cc[VMIN] = 0;
     next.c_cc[VTIME] = 0;
+    g_saved_termios = old_;
     if (::tcsetattr(STDIN_FILENO, TCSANOW, &next) != 0) {
       return false;
     }
+    g_raw_on = 1;
     on_ = true;
     return true;
   }
@@ -95,10 +105,12 @@ class RawInput {
   ~RawInput() { leave(); }
 
   void leave() {
-    if (on_) {
-      ::tcsetattr(STDIN_FILENO, TCSANOW, &old_);
-      on_ = false;
+    if (!on_) {
+      return;
     }
+    on_ = false;
+    g_raw_on = 0;
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &old_);
   }
 
  private:
@@ -409,23 +421,38 @@ class StdioHost final : public quendor::HostPort {
   }
 
   int read_key(std::uint16_t& zscii, int timeout_tenths) override {
-    const int timeout_ms = timeout_tenths <= 0 ? -1 : timeout_tenths * 100;
     RawInput raw;
     raw.enter();
-    unsigned char buf[16];
-    const int n = wait_input(buf, static_cast<int>(sizeof(buf)), timeout_ms);
-    if (n == 0) {
-      return -1;
+    const bool forever = timeout_tenths <= 0;
+    const auto start = std::chrono::steady_clock::now();
+    const int budget_ms = timeout_tenths * 100;
+    for (;;) {
+      int remain = -1;
+      if (!forever) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+        remain = budget_ms - static_cast<int>(elapsed);
+        if (remain <= 0) {
+          return -1;
+        }
+      }
+      unsigned char buf[16];
+      const int n = wait_input(buf, static_cast<int>(sizeof(buf)), remain);
+      if (n == 0) {
+        return -1;
+      }
+      if (n < 0) {
+        // EOF or a read error. The core stops instead of treating this as a key.
+        return 0;
+      }
+      int used = 0;
+      zscii = quendor::zscii_from_key(buf, n, used);
+      if (zscii == 0 || used <= 0) {
+        continue;
+      }
+      return 1;
     }
-    if (n < 0) {
-      return 0;
-    }
-    int used = 0;
-    zscii = quendor::zscii_from_key(buf, n, used);
-    if (zscii == 0) {
-      return 0;
-    }
-    return 1;
   }
 
   void draw_status(const std::string& left, const std::string& right) override {
