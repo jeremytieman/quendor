@@ -294,6 +294,46 @@ Java_org_quendor_app_QuendorEngine_nativeProvideInput(JNIEnv* env, jobject self,
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeProvideInputTerminated(JNIEnv* env, jobject self,
+                                                                jlong handle, jstring line,
+                                                                jint terminator) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || line == nullptr) {
+    return JNI_FALSE;
+  }
+  const jsize nchars = env->GetStringLength(line);
+  const jchar* chars = env->GetStringChars(line, nullptr);
+  if (chars == nullptr) {
+    return JNI_FALSE;
+  }
+  const std::string text =
+      quendor::utf16_to_utf8(reinterpret_cast<const std::uint16_t*>(chars),
+                             static_cast<std::size_t>(nchars < 0 ? 0 : nchars));
+  env->ReleaseStringChars(line, chars);
+  engine->cache_methods(env, self);
+  engine->env = env;
+  engine->self = self;
+  bool ok = false;
+  try {
+    ok = engine->vm.provide_input_terminated(text, static_cast<quendor::Word>(terminator & 0xFFFF));
+  } catch (const std::exception&) {
+    ok = false;
+  }
+  engine->env = nullptr;
+  engine->self = nullptr;
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeTakePrefill(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.take_prefill());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_quendor_app_QuendorEngine_nativeTakeText(JNIEnv* env, jobject, jlong handle) {
   Engine* engine = engine_of(handle);
@@ -456,6 +496,9 @@ Java_org_quendor_app_QuendorEngine_nativeConfigureV4(JNIEnv*, jobject, jlong han
   hdr.italic = true;
   hdr.fixed_pitch = true;
   hdr.timed_input = true;
+  if (static_cast<int>(engine->vm.header().version) >= 5) {
+    hdr.colours = true;
+  }
   engine->vm.set_v4_header(hdr);
 }
 

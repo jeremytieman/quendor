@@ -60,6 +60,11 @@ class QuendorEngine {
 
     fun provideInput(line: String): Boolean = nativeProvideInput(handle, line)
 
+    fun provideInputTerminated(line: String, terminator: Int): Boolean =
+        nativeProvideInputTerminated(handle, line, terminator)
+
+    fun takePrefill(): String = nativeTakePrefill(handle) ?: ""
+
     fun takeText(): String = nativeTakeText(handle)
 
     /** Style, byte length, style, byte length… for the text just taken. */
@@ -123,6 +128,10 @@ class QuendorEngine {
     private external fun nativeRun(handle: Long): Int
 
     private external fun nativeProvideInput(handle: Long, line: String): Boolean
+
+    private external fun nativeProvideInputTerminated(handle: Long, line: String, terminator: Int): Boolean
+
+    private external fun nativeTakePrefill(handle: Long): String?
 
     private external fun nativeTakeText(handle: Long): String
 

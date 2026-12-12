@@ -26,6 +26,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val statusLeft = MutableLiveData("")
     val statusRight = MutableLiveData("")
     val inputEnabled = MutableLiveData(false)
+    val prefillText = MutableLiveData("")
+    val upperMarks = MutableLiveData<List<StorySpans.Mark>>(emptyList())
 
     /** Set when the player closes the keyboard. Sending a command does not. */
     private val imeHiddenByUser = MutableLiveData(false)
@@ -101,7 +103,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Read the document off the main thread, then start it if it is a V1–V3 story. */
+    /** Read the document off the main thread, then start it if it is a V1–V5 story. */
     fun openDocument(uri: Uri) {
         if (!ready) {
             return
@@ -118,7 +120,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         future?.complete(zscii)
     }
 
-    fun submit(line: String) {
+    fun submit(line: String) = submitTerminated(line, 13)
+
+    fun submitTerminated(line: String, terminator: Int) {
         if (completeWait(line)) {
             return
         }
@@ -129,7 +133,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         banner.value = null
         vm.post {
             val echo = Transcript.echoAddition(log.text(), line)
-            if (!engine.provideInput(line)) {
+            if (!engine.provideInputTerminated(line, terminator)) {
                 val state = engine.state()
                 main.post {
                     banner.value = "The story is not waiting for input."
@@ -487,6 +491,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
         val sessionOk = turn.blob == null ||
             store.write(turn.blob, turn.left, turn.right, edit.text, turn.fixed, turn.upper)
+        val prefill = if (turn.input) engine.takePrefill() else ""
+        val upper = StorySpans.marksFor(0, turn.upper, turn.upperTable)
         val marks = spanMarks.toList()
         main.post {
             if (version != null) {
@@ -500,6 +506,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             fixedPitch.value = turn.fixed
             hasStory.value = true
             inputEnabled.value = turn.input
+            upperMarks.value = upper
+            if (prefill.isNotEmpty()) {
+                prefillText.value = prefill
+            }
             banner.value = if (sessionOk) null else "Could not write the session."
             if (newStory) {
                 storyStarts.value = (storyStarts.value ?: 0) + 1
