@@ -2,6 +2,8 @@ add_executable(quendor_tests
   test_main.cpp
   fixture_v3.cpp
   test_v4_structures.cpp
+  fixture_v4.cpp
+  test_v4_opcodes.cpp
   test_tui_screen.cpp
   test_android_host.cpp
   test_session.cpp

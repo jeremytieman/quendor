@@ -91,6 +91,20 @@ class Vm {
   void set_v4_header(V4Header header);
   [[nodiscard]] const V4Header& v4_header() const noexcept { return v4_header_; }
 
+  /// Logical V4 screen. Hosts render it; `get_cursor` reads it.
+  /// Rows/cols of 255 mean an infinite screen (header height 255).
+  struct ScreenState {
+    int rows = 24;
+    int cols = 80;
+    int upper_lines = 0;
+    int window = 0;
+    int cursor_row = 24;
+    int cursor_col = 1;
+    int style = 0;
+    bool buffer_mode = true;
+  };
+  [[nodiscard]] const ScreenState& screen() const noexcept { return screen_; }
+
   /// Host session image (not a Quetzal save). Enough to resume after process
   /// death, including the story image and RNG. Empty output means failure.
   bool export_session(std::vector<Byte>& out, std::string* error_out = nullptr) const;
@@ -166,6 +180,7 @@ class Vm {
     bool pending_sread = false;
     Word pending_text = 0;
     Word pending_parse = 0;
+    ScreenState screen;
   };
 
   void fail(const std::string& msg);
@@ -182,8 +197,26 @@ class Vm {
   void print_number(std::int16_t n);
 
   void output_stream_op(std::int16_t number, Word table);
-  void do_sread(Word text_buf, Word parse_buf);
+  void do_sread(Word text_buf, Word parse_buf, Word time, Word routine);
   void finish_sread(Word text_buf, Word parse_buf, const std::string& line);
+  /// Run `packed` with no arguments. Returns false if the machine stopped
+  /// or restarted before the routine returned. `result` is the return value.
+  bool call_interrupt(Word packed, Word& result);
+  void do_read_char(const Instruction& insn, const Word* ops, int nops);
+  void do_scan_table(const Instruction& insn, const Word* ops, int nops);
+  void do_split_window(Word lines);
+  void do_set_window(Word window);
+  void do_erase_window(std::int16_t window);
+  void do_erase_line(Word value);
+  void do_set_cursor(Word line, Word column);
+  void do_get_cursor(Word array);
+  void do_set_text_style(Word style);
+  void do_buffer_mode(Word flag);
+  void reset_screen();
+  void note_screen_size();
+  void sync_screen_to_host();
+  void advance_cursor(Word zscii);
+  [[nodiscard]] int applied_style() const;
   void probe_score_max(Word text_buf, Word parse_buf);
   [[nodiscard]] ScoreCacheKey current_score_key() const;
   [[nodiscard]] bool score_cache_matches() const;
@@ -209,6 +242,13 @@ class Vm {
   bool caps_set_ = false;
   DisplayCaps caps_{};
   V4Header v4_header_{};
+  ScreenState screen_{};
+  struct InterruptFrame {
+    std::size_t depth = 0;
+    Word result = 0;
+    bool active = false;
+  };
+  std::vector<InterruptFrame> interrupts_;
   void reload_dynamic_from_story();
   void do_save(const Instruction& insn);
   void do_restore(const Instruction& insn);

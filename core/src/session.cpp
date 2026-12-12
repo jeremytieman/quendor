@@ -12,7 +12,9 @@ constexpr std::uint32_t kMaxBytes = 8u * 1024u * 1024u;
 constexpr std::uint32_t kMaxFrames = 8192;
 constexpr std::uint32_t kMaxEval = 200000;
 constexpr char kMagic[4] = {'Q', 'S', 'E', 'S'};
-constexpr std::uint16_t kVersion = 1;
+constexpr std::uint16_t kSessionV1 = 1;
+constexpr std::uint16_t kSessionV2 = 2;
+constexpr std::uint16_t kSessionV3 = 3;
 
 class Wr {
  public:
@@ -126,7 +128,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
 
   Wr w;
   w.raw(kMagic, 4);
-  w.u16(kVersion);
+  w.u16(kSessionV3);
   w.blob(story_image_);
   w.u32(static_cast<std::uint32_t>(mem_.size()));
   w.raw(mem_.data(), mem_.size());
@@ -176,6 +178,22 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
   w.u16(score_key_.release);
   w.u16(score_key_.checksum);
   w.raw(score_key_.serial, 6);
+  w.u16(static_cast<std::uint16_t>(screen_.rows));
+  w.u16(static_cast<std::uint16_t>(screen_.cols));
+  w.u16(static_cast<std::uint16_t>(screen_.upper_lines));
+  w.u8(static_cast<std::uint8_t>(screen_.window));
+  w.u16(static_cast<std::uint16_t>(screen_.cursor_row));
+  w.u16(static_cast<std::uint16_t>(screen_.cursor_col));
+  w.u16(static_cast<std::uint16_t>(screen_.style));
+  w.u8(screen_.buffer_mode ? 1 : 0);
+  w.u8(v4_header_.interpreter_number);
+  w.u8(v4_header_.interpreter_version);
+  w.u8(v4_header_.screen_height_lines);
+  w.u8(v4_header_.screen_width_chars);
+  w.u8(v4_header_.bold ? 1 : 0);
+  w.u8(v4_header_.italic ? 1 : 0);
+  w.u8(v4_header_.fixed_pitch ? 1 : 0);
+  w.u8(v4_header_.timed_input ? 1 : 0);
   out.swap(w.out);
   return true;
 }
@@ -194,7 +212,8 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     set_error(error_out, "not a quendor session");
     return false;
   }
-  if (r.u16() != kVersion) {
+  const std::uint16_t session_ver = r.u16();
+  if (session_ver != kSessionV1 && session_ver != kSessionV2 && session_ver != kSessionV3) {
     set_error(error_out, "unsupported session");
     return false;
   }
@@ -293,6 +312,46 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     set_error(error_out, "bad score cache");
     return false;
   }
+  ScreenState screen;
+  bool have_screen = false;
+  if (session_ver >= kSessionV2) {
+    screen.rows = r.u16();
+    screen.cols = r.u16();
+    screen.upper_lines = r.u16();
+    screen.window = r.u8();
+    screen.cursor_row = r.u16();
+    screen.cursor_col = r.u16();
+    screen.style = static_cast<std::int16_t>(r.u16());
+    const std::uint8_t buffered = r.u8();
+    if (!r.ok || screen.rows < 0 || screen.cols < 0 || screen.upper_lines < 0 ||
+        screen.window < 0 || screen.window > 1 || buffered > 1) {
+      set_error(error_out, "bad screen");
+      return false;
+    }
+    screen.buffer_mode = buffered == 1;
+    have_screen = true;
+  }
+  V4Header saved_header;
+  bool have_header = false;
+  if (session_ver >= kSessionV3) {
+    saved_header.interpreter_number = r.u8();
+    saved_header.interpreter_version = r.u8();
+    saved_header.screen_height_lines = r.u8();
+    saved_header.screen_width_chars = r.u8();
+    const std::uint8_t bold = r.u8();
+    const std::uint8_t italic = r.u8();
+    const std::uint8_t fixed = r.u8();
+    const std::uint8_t timed = r.u8();
+    if (!r.ok || bold > 1 || italic > 1 || fixed > 1 || timed > 1) {
+      set_error(error_out, "bad interpreter header");
+      return false;
+    }
+    saved_header.bold = bold == 1;
+    saved_header.italic = italic == 1;
+    saved_header.fixed_pitch = fixed == 1;
+    saved_header.timed_input = timed == 1;
+    have_header = true;
+  }
   if (static_base > mem.size()) {
     set_error(error_out, "static base past end of memory");
     return false;
@@ -346,6 +405,23 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
   probe_stop_ = false;
   probe_capture_.clear();
   apply_display_caps();
+  if (have_header) {
+    v4_header_ = saved_header;
+  }
+  apply_v4_header();
+  if (have_screen) {
+    const int bottom = screen_.rows;
+    screen_.upper_lines = screen.upper_lines;
+    screen_.window = screen.window;
+    screen_.cursor_row = screen.cursor_row;
+    screen_.cursor_col = screen.cursor_col;
+    screen_.style = screen.style;
+    screen_.buffer_mode = screen.buffer_mode;
+    if (screen_.window == 0 && screen.cursor_row == screen.rows) {
+      screen_.cursor_row = bottom;
+    }
+  }
+  sync_screen_to_host();
   return true;
 }
 
