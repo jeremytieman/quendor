@@ -73,6 +73,24 @@ class Vm {
   };
   void set_display_caps(DisplayCaps caps);
 
+  /// Version 4+ interpreter header (Standards §11, Rst). Written on reset,
+  /// restart, restore, and when the host updates the geometry or capabilities.
+  /// Versions 1–3 leave these bytes alone. Capability bits stay clear until a
+  /// host turns a feature on. See docs/decisions/0006-v4-interpreter-header.md.
+  struct V4Header {
+    Byte interpreter_number = 6;
+    Byte interpreter_version = 1;
+    /// Screen height in lines. 255 means infinite (no [MORE]).
+    Byte screen_height_lines = 24;
+    Byte screen_width_chars = 80;
+    bool bold = false;
+    bool italic = false;
+    bool fixed_pitch = false;
+    bool timed_input = false;
+  };
+  void set_v4_header(V4Header header);
+  [[nodiscard]] const V4Header& v4_header() const noexcept { return v4_header_; }
+
   /// Host session image (not a Quetzal save). Enough to resume after process
   /// death, including the story image and RNG. Empty output means failure.
   bool export_session(std::vector<Byte>& out, std::string* error_out = nullptr) const;
@@ -187,8 +205,10 @@ class Vm {
 
   void apply_rst_header_fields();
   void apply_display_caps();
+  void apply_v4_header();
   bool caps_set_ = false;
   DisplayCaps caps_{};
+  V4Header v4_header_{};
   void reload_dynamic_from_story();
   void do_save(const Instruction& insn);
   void do_restore(const Instruction& insn);
