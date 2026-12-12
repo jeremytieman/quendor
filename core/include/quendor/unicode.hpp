@@ -104,6 +104,30 @@ namespace quendor {
   return out;
 }
 
+/// Codes the story listed at `$2E`. A 255 entry expands to the input-only
+/// range 129–154 and 252–254 (Standards §3.8 / §15). The wildcard byte itself
+/// is not a key.
+[[nodiscard]] inline std::vector<int> expanded_terminator_codes(const std::vector<Byte>& table) {
+  std::vector<int> out;
+  for (const Byte code : table) {
+    if (code == kZsciiTerminatorWildcard) {
+      for (int z = static_cast<int>(kZsciiCursorUp); z <= static_cast<int>(kZsciiKeypad9); ++z) {
+        out.push_back(z);
+      }
+      for (int z = static_cast<int>(kZsciiMenuClick); z <= static_cast<int>(kZsciiMouseSingle); ++z) {
+        out.push_back(z);
+      }
+    } else if (code != 0) {
+      out.push_back(static_cast<int>(code));
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] inline std::vector<int> expanded_terminator_codes(const Memory& mem) {
+  return expanded_terminator_codes(terminating_characters(mem));
+}
+
 /// Newline always ends a line. A listed code ends it too. 255 means every
 /// input-only code (cursor, function, keypad, menu, mouse), not ZSCII 155–251.
 [[nodiscard]] inline bool is_input_terminator(const Memory& mem, Word zscii) {

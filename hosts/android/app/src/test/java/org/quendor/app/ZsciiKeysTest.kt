@@ -1,5 +1,6 @@
 package org.quendor.app
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,53 @@ class ZsciiKeysTest {
         assertEquals(0, ZsciiKeys.from(0, 0))
         assertEquals(155, ZsciiKeys.fromUnicode(0x00E4))
         assertEquals(0, ZsciiKeys.fromUnicode(0x1F600))
+        assertEquals(133, ZsciiKeys.from(KeyEvent.KEYCODE_F1, 0))
+        assertEquals(144, ZsciiKeys.from(KeyEvent.KEYCODE_F12, 0))
+        assertTrue(ZsciiKeys.isNavigation(129))
+        assertTrue(ZsciiKeys.isNavigation(144))
+        assertFalse(ZsciiKeys.isNavigation(13))
+        assertTrue(ZsciiKeys.isListedTerminator(129, listOf(129, 133)))
+        assertFalse(ZsciiKeys.isListedTerminator(130, listOf(129, 133)))
+        assertEquals(27, ZsciiKeys.from(KeyEvent.KEYCODE_ESCAPE, 0))
+        assertFalse(StorySpans.paintsForeground(9))
+        assertTrue(StorySpans.paintsForeground(6))
+        assertFalse(StorySpans.paintsBackground(2))
+        assertTrue(StorySpans.paintsBackground(4))
+        assertEquals(0xFF3D6FBF.toInt(), StorySpans.argb(6))
+        assertEquals(6, StorySpans.foreground(2 or (6 shl 16) or (2 shl 24)))
+        assertEquals(2, StorySpans.background(2 or (6 shl 16) or (2 shl 24)))
+    }
+}
+
+class NavKeyRowTest {
+    @Test
+    fun readCharShowsArrowsFunctionKeysEnterAndEscape() {
+        for (code in listOf(129, 130, 131, 132, 133, 144, 13, 27)) {
+            assertTrue(ZsciiKeys.showNavButton(code, 5, lineWait = false, keyWait = true, terminators = emptyList()))
+            assertTrue(ZsciiKeys.showNavButton(code, 4, lineWait = false, keyWait = true, terminators = emptyList()))
+            assertEquals(code, ZsciiKeys.readCharZscii(code))
+        }
+        assertFalse(ZsciiKeys.showNavButton(32, 5, lineWait = false, keyWait = true, terminators = listOf(32)))
+        assertFalse(ZsciiKeys.showNavButton(155, 5, lineWait = false, keyWait = true, terminators = emptyList()))
+    }
+
+    @Test
+    fun areadShowsOnlyListedTerminators() {
+        val terms = listOf(129, 133)
+        assertTrue(ZsciiKeys.showNavButton(129, 5, lineWait = true, keyWait = false, terminators = terms))
+        assertTrue(ZsciiKeys.showNavButton(133, 5, lineWait = true, keyWait = false, terminators = terms))
+        assertFalse(ZsciiKeys.showNavButton(130, 5, lineWait = true, keyWait = false, terminators = terms))
+        assertFalse(ZsciiKeys.showNavButton(27, 5, lineWait = true, keyWait = false, terminators = terms))
+        assertFalse(ZsciiKeys.showNavButton(13, 5, lineWait = true, keyWait = false, terminators = terms))
+        assertFalse(ZsciiKeys.showNavButton(129, 5, lineWait = true, keyWait = false, terminators = emptyList()))
+        assertFalse(ZsciiKeys.showNavButton(129, 4, lineWait = true, keyWait = false, terminators = terms))
+    }
+
+    @Test
+    fun keyWaitWinsOverAnEmptyLineTerminatorList() {
+        assertTrue(ZsciiKeys.showNavButton(132, 5, lineWait = true, keyWait = true, terminators = emptyList()))
+        assertEquals(132, ZsciiKeys.readCharZscii(132))
+        assertEquals(144, ZsciiKeys.readCharZscii(ZsciiKeys.functionKey(11)))
     }
 }
 

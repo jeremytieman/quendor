@@ -1,5 +1,7 @@
 #include "android_host.hpp"
 
+#include "quendor/font3.hpp"
+#include "quendor/unicode.hpp"
 #include "quendor/zscii_utf8.hpp"
 
 namespace quendor {
@@ -74,12 +76,12 @@ void AndroidHost::paint_upper(std::uint16_t zscii) {
   if (idx >= grid_.size()) {
     return;
   }
-  std::string glyph = zscii_to_utf8(zscii);
+  std::string glyph = (font_ == 3) ? font3_utf8(zscii) : zscii_to_utf8(zscii);
   if (glyph.empty()) {
     glyph = " ";
   }
   grid_[idx].glyph = std::move(glyph);
-  grid_[idx].style = style_;
+  grid_[idx].style = packed_style();
 }
 
 void AndroidHost::print_char(std::uint16_t zscii) {
@@ -92,10 +94,11 @@ void AndroidHost::print_char(std::uint16_t zscii) {
     return;
   }
   if (zscii == 13) {
-    append_run("\n", style_);
+    append_run("\n", packed_style());
     return;
   }
-  append_run(zscii_to_utf8(zscii), style_);
+  const std::string glyph = (font_ == 3) ? font3_utf8(zscii) : zscii_to_utf8(zscii);
+  append_run(glyph, packed_style());
 }
 
 void AndroidHost::draw_status(const std::string& left, const std::string& right) {
@@ -118,7 +121,8 @@ int AndroidHost::read_line_timed(std::string& out, int timeout_tenths) {
   if (!line_fn) {
     return 0;
   }
-  return line_fn(out, timeout_tenths);
+  std::uint16_t ignored = kZsciiNewline;
+  return line_fn(out, ignored, timeout_tenths);
 }
 
 int AndroidHost::read_key(std::uint16_t& zscii, int timeout_tenths) {
@@ -198,6 +202,94 @@ void AndroidHost::screen_erase_line() {
 void AndroidHost::screen_set_style(int style) {
   std::lock_guard<std::mutex> lock(mu_);
   style_ = style;
+}
+
+void AndroidHost::screen_set_colour(int foreground, int background) {
+  std::lock_guard<std::mutex> lock(mu_);
+  fg_ = foreground;
+  bg_ = background;
+}
+
+void AndroidHost::screen_set_font(int font) {
+  std::lock_guard<std::mutex> lock(mu_);
+  font_ = font < 1 ? 1 : font;
+}
+
+void AndroidHost::print_unicode(std::uint16_t code) {
+  if (code < 32 || (code >= 0x7F && code < 0xA0)) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  const std::string glyph = utf8_of(code);
+  if (window_ == 1) {
+    if (upper_lines_ <= 0) {
+      return;
+    }
+    const int cols = cols_ < 1 ? 1 : cols_;
+    if (cursor_row_ < 1 || cursor_row_ > upper_lines_ || cursor_col_ < 1 || cursor_col_ > cols) {
+      return;
+    }
+    const std::size_t idx =
+        static_cast<std::size_t>((cursor_row_ - 1) * cols + (cursor_col_ - 1));
+    if (idx >= grid_.size()) {
+      return;
+    }
+    grid_[idx].glyph = glyph;
+    grid_[idx].style = packed_style();
+    return;
+  }
+  append_run(glyph, packed_style());
+}
+
+void AndroidHost::begin_line(const std::string& existing) {
+  std::lock_guard<std::mutex> lock(mu_);
+  primed_ = existing;
+}
+
+std::string AndroidHost::take_prefill() {
+  std::lock_guard<std::mutex> lock(mu_);
+  std::string out;
+  out.swap(primed_);
+  return out;
+}
+
+int AndroidHost::read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
+                                      const std::vector<std::uint16_t>& terminators) {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<Byte> raw;
+    raw.reserve(terminators.size());
+    for (const std::uint16_t code : terminators) {
+      if (code != 0 && code <= 255) {
+        raw.push_back(static_cast<Byte>(code));
+      }
+    }
+    line_terminators_ = expanded_terminator_codes(raw);
+  }
+  terminator = kZsciiNewline;
+  if (timeout_tenths <= 0) {
+    out.clear();
+    return 0;
+  }
+  if (!line_fn) {
+    return 0;
+  }
+  return line_fn(out, terminator, timeout_tenths);
+}
+
+std::vector<int> AndroidHost::terminators() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return line_terminators_;
+}
+
+int AndroidHost::packed_style() const {
+  int style = style_;
+  if (font_ == 3 || font_ == 4) {
+    style |= 8;
+  }
+  style |= (fg_ & 0xFF) << 16;
+  style |= (bg_ & 0xFF) << 24;
+  return style;
 }
 
 void AndroidHost::screen_set_buffer_mode(bool) {}

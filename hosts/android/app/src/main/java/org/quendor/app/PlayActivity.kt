@@ -5,11 +5,15 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.KeyEvent
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +28,7 @@ import org.quendor.app.databinding.ActivityPlayBinding
 
 class PlayActivity : AppCompatActivity() {
     private val model: PlayViewModel by viewModels()
+    private val navButtons = ArrayList<Pair<Button, Int>>()
     private lateinit var binding: ActivityPlayBinding
     private var appliedSeq = -1L
     private var dialog: AlertDialog? = null
@@ -144,13 +149,28 @@ class PlayActivity : AppCompatActivity() {
                 binding.story.typeface = if (fixed) Typeface.MONOSPACE else Typeface.SANS_SERIF
             }
         }
-        model.storyVersion.observe(this) { updateStatusVisibility() }
+        model.storyVersion.observe(this) {
+            updateStatusVisibility()
+            updateNavVisibility()
+        }
+        model.inputEnabled.observe(this) { updateNavVisibility() }
+        model.lineTerminators.observe(this) { updateNavVisibility() }
+        model.keyWait.observe(this) { updateNavVisibility() }
+        model.prefillText.observe(this) { text ->
+            if (!text.isNullOrEmpty() && binding.command.text.isNullOrEmpty()) {
+                binding.command.setText(text)
+                binding.command.setSelection(text.length)
+            }
+        }
+        model.upperMarks.observe(this) { paintUpper() }
         model.upperText.observe(this) { text ->
             val lines = text.orEmpty()
             val show = StorySpans.upperVisible(lines.lineSequence().count { it.isNotEmpty() })
             binding.upperScroll.visibility = if (show) View.VISIBLE else View.GONE
             binding.upperWindow.text = lines.trimEnd()
+            paintUpper()
         }
+        installNavKeys()
         model.banner.observe(this) { message ->
             if (message.isNullOrEmpty()) {
                 binding.banner.visibility = View.GONE
@@ -424,7 +444,74 @@ class PlayActivity : AppCompatActivity() {
                 return true
             }
         }
+        if (event.action == KeyEvent.ACTION_DOWN && (model.storyVersion.value ?: 0) >= 5) {
+            val zscii = ZsciiKeys.from(event.keyCode, event.unicodeChar)
+            val listed = ZsciiKeys.isListedTerminator(zscii, model.lineTerminators.value.orEmpty())
+            if (ZsciiKeys.isNavigation(zscii) && listed &&
+                (model.inputEnabled.value == true || model.hasLineWait())
+            ) {
+                sendTerminator(zscii)
+                return true
+            }
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun installNavKeys() {
+        val specs = listOf(
+            getString(R.string.nav_up) to 129,
+            getString(R.string.nav_down) to 130,
+            getString(R.string.nav_left) to 131,
+            getString(R.string.nav_right) to 132,
+        ) + (0 until 12).map { index -> "F${index + 1}" to ZsciiKeys.functionKey(index) } + listOf(
+            getString(R.string.nav_enter) to 13,
+            getString(R.string.nav_esc) to 27,
+        )
+        for ((label, code) in specs) {
+            val button = Button(this)
+            button.text = label
+            button.isAllCaps = false
+            button.visibility = View.GONE
+            button.setOnClickListener { pressNav(code) }
+            navButtons.add(button to code)
+            binding.navKeys.addView(button)
+        }
+        updateNavVisibility()
+    }
+
+    private fun updateNavVisibility() {
+        val version = model.storyVersion.value ?: 0
+        val lineWait = model.inputEnabled.value == true || model.hasLineWait()
+        val keyWait = model.keyWait.value == true || model.hasKeyWait()
+        val terms = model.lineTerminators.value.orEmpty()
+        var any = false
+        for ((button, code) in navButtons) {
+            val show = ZsciiKeys.showNavButton(code, version, lineWait, keyWait, terms)
+            button.visibility = if (show) View.VISIBLE else View.GONE
+            any = any || show
+        }
+        binding.navScroll.visibility = if (any) View.VISIBLE else View.GONE
+    }
+
+    private fun pressNav(zscii: Int) {
+        if (model.keyWait.value == true || model.hasKeyWait()) {
+            model.postKey(ZsciiKeys.readCharZscii(zscii))
+            return
+        }
+        sendTerminator(zscii)
+    }
+
+    private fun sendTerminator(zscii: Int) {
+        val line = binding.command.text?.toString() ?: ""
+        binding.command.text?.clear()
+        model.submitTerminated(line, zscii)
+    }
+
+    private fun paintUpper() {
+        val raw = binding.upperWindow.text?.toString() ?: return
+        val builder = SpannableStringBuilder(raw)
+        applyMarks(builder, model.upperMarks.value.orEmpty())
+        binding.upperWindow.text = builder
     }
 
     private fun applyStyleMarks(view: TextView) {
@@ -448,6 +535,46 @@ class PlayActivity : AppCompatActivity() {
             if (mark.style and 8 != 0) {
                 editable.setSpan(TypefaceSpan("monospace"), start, end, 0)
             }
+            applyColour(editable, mark)
+        }
+    }
+
+    private fun applyMarks(text: Spannable, marks: List<StorySpans.Mark>) {
+        for (mark in marks) {
+            val start = mark.start.coerceIn(0, text.length)
+            val end = mark.end.coerceIn(start, text.length)
+            if (end <= start) {
+                continue
+            }
+            if (mark.style and 2 != 0) {
+                text.setSpan(StyleSpan(Typeface.BOLD), start, end, 0)
+            }
+            if (mark.style and 4 != 0) {
+                text.setSpan(StyleSpan(Typeface.ITALIC), start, end, 0)
+            }
+            if (mark.style and 1 != 0) {
+                text.setSpan(BackgroundColorSpan(0xFF3A3A32.toInt()), start, end, 0)
+            }
+            if (mark.style and 8 != 0) {
+                text.setSpan(TypefaceSpan("monospace"), start, end, 0)
+            }
+            applyColour(text, mark)
+        }
+    }
+
+    private fun applyColour(text: Spannable, mark: StorySpans.Mark) {
+        val start = mark.start.coerceIn(0, text.length)
+        val end = mark.end.coerceIn(start, text.length)
+        if (end <= start) {
+            return
+        }
+        val fgCode = StorySpans.foreground(mark.style)
+        val bgCode = StorySpans.background(mark.style)
+        if (StorySpans.paintsForeground(fgCode)) {
+            text.setSpan(ForegroundColorSpan(StorySpans.argb(fgCode)), start, end, 0)
+        }
+        if (StorySpans.paintsBackground(bgCode)) {
+            text.setSpan(BackgroundColorSpan(StorySpans.argb(bgCode)), start, end, 0)
         }
     }
 
