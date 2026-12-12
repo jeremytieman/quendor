@@ -27,6 +27,9 @@ class QuendorEngine {
         fun awaitLine(timeoutTenths: Int): Int
 
         fun awaitedLine(): String
+
+        /** ZSCII code that ended the timed line. 13 is Enter. */
+        fun awaitedLineTerminator(): Int = 13
     }
 
     private var handle: Long = 0
@@ -59,6 +62,14 @@ class QuendorEngine {
     fun run(): Int = nativeRun(handle)
 
     fun provideInput(line: String): Boolean = nativeProvideInput(handle, line)
+
+    fun provideInputTerminated(line: String, terminator: Int): Boolean =
+        nativeProvideInputTerminated(handle, line, terminator)
+
+    fun takePrefill(): String = nativeTakePrefill(handle) ?: ""
+
+    /** Expanded `$2E` table for the read in progress. 255 is already expanded. */
+    fun terminators(): IntArray = nativeTerminators(handle) ?: IntArray(0)
 
     fun takeText(): String = nativeTakeText(handle)
 
@@ -114,6 +125,9 @@ class QuendorEngine {
     @Keep
     fun onAwaitLineText(): String = host?.awaitedLine().orEmpty()
 
+    @Keep
+    fun onAwaitLineTerminator(): Int = host?.awaitedLineTerminator() ?: 13
+
     private external fun nativeCreate(): Long
 
     private external fun nativeDestroy(handle: Long)
@@ -123,6 +137,12 @@ class QuendorEngine {
     private external fun nativeRun(handle: Long): Int
 
     private external fun nativeProvideInput(handle: Long, line: String): Boolean
+
+    private external fun nativeProvideInputTerminated(handle: Long, line: String, terminator: Int): Boolean
+
+    private external fun nativeTakePrefill(handle: Long): String?
+
+    private external fun nativeTerminators(handle: Long): IntArray?
 
     private external fun nativeTakeText(handle: Long): String
 

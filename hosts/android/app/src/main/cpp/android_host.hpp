@@ -5,6 +5,7 @@
 // caller can collect a line on the UI thread and pass it to Vm::provide_input.
 
 #include "quendor/host_port.hpp"
+#include "quendor/zscii.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -25,7 +26,8 @@ class AndroidHost final : public HostPort {
   /// Timed single-key input. Return 1 and set `zscii`, -1 on timeout, 0 if cancelled.
   using KeyFn = std::function<int(std::uint16_t& zscii, int timeout_tenths)>;
   /// Timed line input. Return 1 and fill `out`, -1 on timeout, 0 if cancelled.
-  using LineFn = std::function<int(std::string& out, int timeout_tenths)>;
+  /// `terminator` is the ZSCII code that ended the line (13 when the player pressed Enter).
+  using LineFn = std::function<int(std::string& out, std::uint16_t& terminator, int timeout_tenths)>;
   KeyFn key_fn;
   LineFn line_fn;
 
@@ -40,6 +42,12 @@ class AndroidHost final : public HostPort {
   void screen_erase_window(int window) override;
   void screen_erase_line() override;
   void screen_set_style(int style) override;
+  void screen_set_colour(int foreground, int background) override;
+  void screen_set_font(int font) override;
+  void print_unicode(std::uint16_t code) override;
+  void begin_line(const std::string& existing) override;
+  int read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
+                           const std::vector<std::uint16_t>& terminators) override;
   void screen_set_buffer_mode(bool on) override;
   void transcript_char(std::uint16_t zscii) override;
   void record_input_char(std::uint16_t zscii) override;
@@ -48,6 +56,10 @@ class AndroidHost final : public HostPort {
   void fatal(const std::string& message) override;
   void diagnostic(const std::string& message) override;
 
+  [[nodiscard]] std::string take_prefill();
+  /// Terminating characters for the read in progress. A 255 in the story table
+  /// is expanded to ZSCII 129–154 and 252–254.
+  [[nodiscard]] std::vector<int> terminators() const;
   [[nodiscard]] std::string take_text();
   /// Parallel to the text just returned by take_text: style, byte length, style, byte length...
   [[nodiscard]] std::vector<int> take_style_table();
@@ -75,6 +87,7 @@ class AndroidHost final : public HostPort {
   void append_run(const std::string& text, int style);
   void ensure_grid();
   void paint_upper(std::uint16_t zscii);
+  [[nodiscard]] int packed_style() const;
 
   mutable std::mutex mu_;
   std::string text_;
@@ -90,6 +103,11 @@ class AndroidHost final : public HostPort {
   int cursor_row_ = 1;
   int cursor_col_ = 1;
   int style_ = 0;
+  int fg_ = 0;
+  int bg_ = 0;
+  int font_ = 1;
+  std::string primed_;
+  std::vector<int> line_terminators_;
   bool lower_clear_ = false;
   std::vector<Cell> grid_;
 };

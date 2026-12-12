@@ -42,4 +42,27 @@ object StorySpans {
     fun statusVisible(version: Int, hasText: Boolean): Boolean = version < 4 && hasText
 
     fun upperVisible(lines: Int): Boolean = lines > 0
+
+    fun foreground(style: Int): Int = (style ushr 16) and 0xFF
+
+    fun background(style: Int): Int = (style ushr 24) and 0xFF
+
+    /** Header default white. A span would only repaint the existing theme. */
+    fun paintsForeground(colour: Int): Boolean = argb(colour) != 0 && colour != 9
+
+    /** Header default black. A span would only repaint the existing theme. */
+    fun paintsBackground(colour: Int): Boolean = argb(colour) != 0 && colour != 2
+
+    /** Z-machine colours 2–9 as opaque ARGB, or 0 when the code is not a standard colour. */
+    fun argb(colour: Int): Int = when (colour) {
+        2 -> 0xFF1A1814.toInt()
+        3 -> 0xFFB94A48.toInt()
+        4 -> 0xFF3D8B5A.toInt()
+        5 -> 0xFFC6A43A.toInt()
+        6 -> 0xFF3D6FBF.toInt()
+        7 -> 0xFF8A4A8A.toInt()
+        8 -> 0xFF3A8A8A.toInt()
+        9 -> 0xFFE8E2D4.toInt()
+        else -> 0
+    }
 }

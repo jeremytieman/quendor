@@ -1,6 +1,7 @@
 #include "android_host.hpp"
 #include "utf16_utf8.hpp"
 
+#include "quendor/unicode.hpp"
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
@@ -24,6 +25,7 @@ struct Engine {
   jmethodID key_mid = nullptr;
   jmethodID line_mid = nullptr;
   jmethodID line_text_mid = nullptr;
+  jmethodID line_term_mid = nullptr;
 
   Engine() : vm(host) {
     host.save_fn = [this](const std::vector<std::uint8_t>& data) { return call_save(data); };
@@ -31,8 +33,8 @@ struct Engine {
     host.key_fn = [this](std::uint16_t& zscii, int timeout_tenths) {
       return call_key(zscii, timeout_tenths);
     };
-    host.line_fn = [this](std::string& out, int timeout_tenths) {
-      return call_line(out, timeout_tenths);
+    host.line_fn = [this](std::string& out, std::uint16_t& terminator, int timeout_tenths) {
+      return call_line(out, terminator, timeout_tenths);
     };
   }
 
@@ -71,6 +73,12 @@ struct Engine {
     if (line_text_mid == nullptr) {
       line_text_mid = jni->GetMethodID(cls, "onAwaitLineText", "()Ljava/lang/String;");
       if (line_text_mid == nullptr) {
+        jni->ExceptionClear();
+      }
+    }
+    if (line_term_mid == nullptr) {
+      line_term_mid = jni->GetMethodID(cls, "onAwaitLineTerminator", "()I");
+      if (line_term_mid == nullptr) {
         jni->ExceptionClear();
       }
     }
@@ -148,8 +156,9 @@ struct Engine {
     return 1;
   }
 
-  int call_line(std::string& out, int timeout_tenths) {
+  int call_line(std::string& out, std::uint16_t& terminator, int timeout_tenths) {
     out.clear();
+    terminator = quendor::kZsciiNewline;
     if (env == nullptr || self == nullptr || line_mid == nullptr) {
       return 0;
     }
@@ -179,6 +188,14 @@ struct Engine {
     }
     out = chars;
     env->ReleaseStringUTFChars(text, chars);
+    if (line_term_mid != nullptr) {
+      const jint term = env->CallIntMethod(self, line_term_mid);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+      } else if (term > 0) {
+        terminator = static_cast<std::uint16_t>(term & 0xFFFF);
+      }
+    }
     return 1;
   }
 };
@@ -292,6 +309,65 @@ Java_org_quendor_app_QuendorEngine_nativeProvideInput(JNIEnv* env, jobject self,
   engine->env = nullptr;
   engine->self = nullptr;
   return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_quendor_app_QuendorEngine_nativeProvideInputTerminated(JNIEnv* env, jobject self,
+                                                                jlong handle, jstring line,
+                                                                jint terminator) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || line == nullptr) {
+    return JNI_FALSE;
+  }
+  const jsize nchars = env->GetStringLength(line);
+  const jchar* chars = env->GetStringChars(line, nullptr);
+  if (chars == nullptr) {
+    return JNI_FALSE;
+  }
+  const std::string text =
+      quendor::utf16_to_utf8(reinterpret_cast<const std::uint16_t*>(chars),
+                             static_cast<std::size_t>(nchars < 0 ? 0 : nchars));
+  env->ReleaseStringChars(line, chars);
+  engine->cache_methods(env, self);
+  engine->env = env;
+  engine->self = self;
+  bool ok = false;
+  try {
+    ok = engine->vm.provide_input_terminated(text, static_cast<quendor::Word>(terminator & 0xFFFF));
+  } catch (const std::exception&) {
+    ok = false;
+  }
+  engine->env = nullptr;
+  engine->self = nullptr;
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_quendor_app_QuendorEngine_nativeTerminators(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return nullptr;
+  }
+  const std::vector<int> codes = quendor::expanded_terminator_codes(engine->vm.memory());
+  jintArray arr = env->NewIntArray(static_cast<jsize>(codes.size()));
+  if (arr == nullptr) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  if (!codes.empty()) {
+    std::vector<jint> copy(codes.begin(), codes.end());
+    env->SetIntArrayRegion(arr, 0, static_cast<jsize>(copy.size()), copy.data());
+  }
+  return arr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeTakePrefill(JNIEnv* env, jobject, jlong handle) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return utf(env, "");
+  }
+  return utf(env, engine->host.take_prefill());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -456,6 +532,9 @@ Java_org_quendor_app_QuendorEngine_nativeConfigureV4(JNIEnv*, jobject, jlong han
   hdr.italic = true;
   hdr.fixed_pitch = true;
   hdr.timed_input = true;
+  if (static_cast<int>(engine->vm.header().version) >= 5) {
+    hdr.colours = true;
+  }
   engine->vm.set_v4_header(hdr);
 }
 
