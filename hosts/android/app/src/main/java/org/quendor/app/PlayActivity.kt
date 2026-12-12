@@ -5,6 +5,9 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.text.style.BackgroundColorSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -137,7 +140,16 @@ class PlayActivity : AppCompatActivity() {
         }
         // The field stays enabled while the core runs. Disabling it dismisses the IME.
         model.fixedPitch.observe(this) { fixed ->
-            binding.story.typeface = if (fixed) Typeface.MONOSPACE else Typeface.SANS_SERIF
+            if ((model.storyVersion.value ?: 0) < 4) {
+                binding.story.typeface = if (fixed) Typeface.MONOSPACE else Typeface.SANS_SERIF
+            }
+        }
+        model.storyVersion.observe(this) { updateStatusVisibility() }
+        model.upperText.observe(this) { text ->
+            val lines = text.orEmpty()
+            val show = StorySpans.upperVisible(lines.lineSequence().count { it.isNotEmpty() })
+            binding.upperScroll.visibility = if (show) View.VISIBLE else View.GONE
+            binding.upperWindow.text = lines.trimEnd()
         }
         model.banner.observe(this) { message ->
             if (message.isNullOrEmpty()) {
@@ -241,6 +253,7 @@ class PlayActivity : AppCompatActivity() {
         } else {
             view.setText(edit.text, TextView.BufferType.EDITABLE)
         }
+        applyStyleMarks(view)
         appliedSeq = edit.seq
         binding.storyScroll.post { scrollIfNearEnd() }
     }
@@ -345,7 +358,7 @@ class PlayActivity : AppCompatActivity() {
     }
 
     private fun sendCommand() {
-        if (model.inputEnabled.value != true) {
+        if (model.inputEnabled.value != true && !model.hasKeyWait() && !model.hasLineWait()) {
             return
         }
         val line = binding.command.text?.toString() ?: ""
@@ -398,7 +411,44 @@ class PlayActivity : AppCompatActivity() {
     private fun updateStatusVisibility() {
         val playing = model.hasStory.value == true
         val hasText = !binding.statusLeft.text.isNullOrEmpty() || !binding.statusRight.text.isNullOrEmpty()
-        binding.statusBar.visibility = if (playing && hasText) View.VISIBLE else View.GONE
+        val version = model.storyVersion.value ?: 0
+        binding.statusBar.visibility =
+            if (playing && StorySpans.statusVisible(version, hasText)) View.VISIBLE else View.GONE
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && model.hasKeyWait()) {
+            val zscii = ZsciiKeys.from(event.keyCode, event.unicodeChar)
+            if (zscii > 0) {
+                model.postKey(zscii)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun applyStyleMarks(view: TextView) {
+        val editable = view.editableText ?: return
+        val marks = model.consumeMarks()
+        for (mark in marks) {
+            val start = mark.start.coerceIn(0, editable.length)
+            val end = mark.end.coerceIn(start, editable.length)
+            if (end <= start) {
+                continue
+            }
+            if (mark.style and 2 != 0) {
+                editable.setSpan(StyleSpan(Typeface.BOLD), start, end, 0)
+            }
+            if (mark.style and 4 != 0) {
+                editable.setSpan(StyleSpan(Typeface.ITALIC), start, end, 0)
+            }
+            if (mark.style and 1 != 0) {
+                editable.setSpan(BackgroundColorSpan(0xFF3A3A32.toInt()), start, end, 0)
+            }
+            if (mark.style and 8 != 0) {
+                editable.setSpan(TypefaceSpan("monospace"), start, end, 0)
+            }
+        }
     }
 
     private fun scrollIfNearEnd() {

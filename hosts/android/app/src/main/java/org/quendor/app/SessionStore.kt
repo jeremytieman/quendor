@@ -16,10 +16,18 @@ class SessionStore(private val dir: File) {
         val right: String,
         val text: String,
         val fixed: Boolean,
+        val upper: String = "",
     )
 
     /** False leaves the previous files in place. */
-    fun write(blob: ByteArray, left: String, right: String, text: String, fixed: Boolean): Boolean {
+    fun write(
+        blob: ByteArray,
+        left: String,
+        right: String,
+        text: String,
+        fixed: Boolean,
+        upper: String = "",
+    ): Boolean {
         dir.mkdirs()
         if (!writeAtomic(File(dir, SESSION), blob)) {
             return false
@@ -31,7 +39,10 @@ class SessionStore(private val dir: File) {
             append(if (fixed) '1' else '0').append('\n')
             append(text)
         }
-        return writeAtomic(File(dir, SCREEN), screen.toByteArray(Charsets.UTF_8))
+        if (!writeAtomic(File(dir, SCREEN), screen.toByteArray(Charsets.UTF_8))) {
+            return false
+        }
+        return writeAtomic(File(dir, UPPER), upper.toByteArray(Charsets.UTF_8))
     }
 
     fun readSession(): ByteArray? {
@@ -68,17 +79,21 @@ class SessionStore(private val dir: File) {
         if (flag != "0" && flag != "1") {
             return null
         }
+        val upperFile = File(dir, UPPER)
+        val upper = if (upperFile.isFile) upperFile.readText(Charsets.UTF_8) else ""
         return Screen(
             left = body.substring(0, leftEnd),
             right = body.substring(leftEnd + 1, rightEnd),
             text = body.substring(flagEnd + 1),
             fixed = flag == "1",
+            upper = upper,
         )
     }
 
     fun clear() {
         File(dir, SESSION).delete()
         File(dir, SCREEN).delete()
+        File(dir, UPPER).delete()
     }
 
     private fun oneLine(value: String): String = value.replace('\n', ' ').replace('\r', ' ')
@@ -109,5 +124,6 @@ class SessionStore(private val dir: File) {
     companion object {
         private const val SESSION = "session.bin"
         private const val SCREEN = "screen.txt"
+        private const val UPPER = "upper.txt"
     }
 }

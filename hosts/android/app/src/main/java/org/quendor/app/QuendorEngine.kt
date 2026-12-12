@@ -13,6 +13,20 @@ class QuendorEngine {
 
         /** Null means the player cancelled or the file could not be read. */
         fun restoreQuetzal(): ByteArray?
+
+        /**
+         * ZSCII key, or -1 when [timeoutTenths] elapses.
+         * 0 means the wait was cancelled.
+         */
+        fun awaitKey(timeoutTenths: Int): Int
+
+        /**
+         * 1 and the text from [awaitedLine] when the player sent a line,
+         * -1 on timeout, 0 when the wait was cancelled.
+         */
+        fun awaitLine(timeoutTenths: Int): Int
+
+        fun awaitedLine(): String
     }
 
     private var handle: Long = 0
@@ -48,6 +62,21 @@ class QuendorEngine {
 
     fun takeText(): String = nativeTakeText(handle)
 
+    /** Style, byte length, style, byte length… for the text just taken. */
+    fun takeStyleTable(): IntArray = nativeTakeStyleTable(handle) ?: IntArray(0)
+
+    fun upperText(): String = nativeUpperText(handle)
+
+    fun upperStyleTable(): IntArray = nativeUpperStyleTable(handle) ?: IntArray(0)
+
+    fun takeLowerClear(): Boolean = nativeTakeLowerClear(handle)
+
+    fun upperLines(): Int = nativeUpperLines(handle)
+
+    fun storyVersion(): Int = nativeStoryVersion(handle)
+
+    fun configureV4(lines: Int, cols: Int) = nativeConfigureV4(handle, lines, cols)
+
     fun statusLeft(): String = nativeStatusLeft(handle)
 
     fun statusRight(): String = nativeStatusRight(handle)
@@ -76,6 +105,15 @@ class QuendorEngine {
     @Keep
     fun onRestoreQuetzal(): ByteArray? = host?.restoreQuetzal()
 
+    @Keep
+    fun onAwaitKey(timeoutTenths: Int): Int = host?.awaitKey(timeoutTenths) ?: 0
+
+    @Keep
+    fun onAwaitLine(timeoutTenths: Int): Int = host?.awaitLine(timeoutTenths) ?: 0
+
+    @Keep
+    fun onAwaitLineText(): String = host?.awaitedLine().orEmpty()
+
     private external fun nativeCreate(): Long
 
     private external fun nativeDestroy(handle: Long)
@@ -87,6 +125,20 @@ class QuendorEngine {
     private external fun nativeProvideInput(handle: Long, line: String): Boolean
 
     private external fun nativeTakeText(handle: Long): String
+
+    private external fun nativeTakeStyleTable(handle: Long): IntArray?
+
+    private external fun nativeUpperText(handle: Long): String
+
+    private external fun nativeUpperStyleTable(handle: Long): IntArray?
+
+    private external fun nativeTakeLowerClear(handle: Long): Boolean
+
+    private external fun nativeUpperLines(handle: Long): Int
+
+    private external fun nativeStoryVersion(handle: Long): Int
+
+    private external fun nativeConfigureV4(handle: Long, lines: Int, cols: Int)
 
     private external fun nativeStatusLeft(handle: Long): String
 
@@ -119,7 +171,7 @@ class QuendorEngine {
         @JvmStatic
         external fun nativeVersion(): String
 
-        /** V3 pause: versions 1–3. The core owns the check. */
+        /** Versions 1–4. The core owns the check. */
         @JvmStatic
         fun storyVersionAccepted(version: Int): Boolean = nativeStoryVersionAccepted(version)
 

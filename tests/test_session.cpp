@@ -116,11 +116,12 @@ void test_fixed_pitch_accessor() {
 }
 
 void test_story_version_accepted() {
-  expect(quendor::story_version_accepted(1) && quendor::story_version_accepted(3),
-         "versions 1 and 3 are in the V3 pause");
-  expect(!quendor::story_version_accepted(0) && !quendor::story_version_accepted(4) &&
+  expect(quendor::story_version_accepted(1) && quendor::story_version_accepted(3) &&
+             quendor::story_version_accepted(4),
+         "versions 1 through 4 are accepted");
+  expect(!quendor::story_version_accepted(0) && !quendor::story_version_accepted(5) &&
              !quendor::story_version_accepted(8),
-         "version 0 and V4+ are outside the V3 pause");
+         "version 0 and V5+ stay outside this stage");
 }
 
 }  // namespace
