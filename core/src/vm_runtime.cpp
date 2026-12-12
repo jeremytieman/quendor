@@ -3,6 +3,7 @@
 #include "quendor/quetzal.hpp"
 #include "quendor/status.hpp"
 #include "quendor/text.hpp"
+#include "quendor/unicode.hpp"
 #include "quendor/version.hpp"
 
 #include <algorithm>
@@ -96,11 +97,17 @@ bool Vm::load_file(const std::string& path, std::string* error_out) {
 }
 
 void Vm::apply_rst_header_fields() {
-  // Honest revision: claim 1.1 only when those behaviours are present.
-  // V4 text does not include colour, Unicode, undo, or the rest of 1.1.
+  // Claim 1.0 on V5 (Unicode opcodes are present). 1.1 stays unclaimed:
+  // set_true_colour and buffer_screen are accepted and ignored.
   if (mem_.size() >= 0x34) {
-    mem_.write8(0x32, 0);
-    mem_.write8(0x33, 0);
+    const int ver = mem_.read8(0x00);
+    if (ver >= 5) {
+      mem_.write8(0x32, 1);
+      mem_.write8(0x33, 0);
+    } else {
+      mem_.write8(0x32, 0);
+      mem_.write8(0x33, 0);
+    }
   }
   apply_display_caps();
   apply_v4_header();
@@ -226,6 +233,9 @@ void Vm::reset() {
   pending_sread_ = false;
   pending_text_ = 0;
   pending_parse_ = 0;
+  pending_store_ = false;
+  pending_store_var_ = 0;
+  clear_undo();
   interrupts_.clear();
   apply_rst_header_fields();
   reset_screen();
@@ -276,11 +286,22 @@ RunState Vm::run(std::uint64_t max_instructions) {
   return state_;
 }
 
-bool Vm::provide_input(const std::string& line) {
+bool Vm::provide_input(const std::string& line) { return provide_input_terminated(line, 13); }
+
+bool Vm::provide_input_terminated(const std::string& line, Word terminator) {
   if (!pending_sread_) {
     return false;
   }
-  finish_sread(pending_text_, pending_parse_, line);
+  // A host may deliver the line later. Accept only newline or a code from
+  // the story's terminating-characters table (Standards §15 read).
+  Word term = terminator;
+  if (term == 10) {
+    term = kZsciiNewline;
+  }
+  if (!is_input_terminator(mem_, term)) {
+    return false;
+  }
+  complete_line(pending_text_, pending_parse_, line, term);
   pending_sread_ = false;
   if (state_ == RunState::NeedInput) {
     state_ = RunState::Running;
@@ -578,7 +599,7 @@ void Vm::update_status_line() {
   host_.draw_status(left, right);
 }
 
-void Vm::echo_player_input(const std::string& line) {
+void Vm::echo_player_input(const std::string& line, bool newline) {
   if (probe_active_) {
     return;
   }
@@ -588,13 +609,17 @@ void Vm::echo_player_input(const std::string& line) {
     for (unsigned char c : line) {
       host_.transcript_char(c);
     }
-    host_.transcript_char(13);
+    if (newline) {
+      host_.transcript_char(13);
+    }
   }
   if (stream4_) {
     for (unsigned char c : line) {
       host_.record_input_char(c);
     }
-    host_.record_input_char(13);
+    if (newline) {
+      host_.record_input_char(13);
+    }
   }
 }
 
@@ -679,6 +704,8 @@ Vm::VmSnapshot Vm::take_snapshot() const {
   snap.pending_sread = pending_sread_;
   snap.pending_text = pending_text_;
   snap.pending_parse = pending_parse_;
+  snap.pending_store = pending_store_;
+  snap.pending_store_var = pending_store_var_;
   snap.screen = screen_;
   return snap;
 }
@@ -704,6 +731,8 @@ void Vm::restore_snapshot(const VmSnapshot& snap) {
   pending_sread_ = snap.pending_sread;
   pending_text_ = snap.pending_text;
   pending_parse_ = snap.pending_parse;
+  pending_store_ = snap.pending_store;
+  pending_store_var_ = snap.pending_store_var;
   screen_ = snap.screen;
 }
 
@@ -725,7 +754,7 @@ void Vm::probe_score_max(Word text_buf, Word parse_buf) {
   ++score_probe_count_;
 
   try {
-    finish_sread(text_buf, parse_buf, "score");
+    finish_sread(text_buf, parse_buf, "score", true);
     std::uint64_t n = 0;
     constexpr std::uint64_t kBudget = 200000;
     while (state_ == RunState::Running && !probe_stop_ && n < kBudget) {
@@ -775,7 +804,11 @@ std::string Vm::rng_fingerprint() const {
   return out;
 }
 
-void Vm::do_sread(Word text_buf, Word parse_buf, Word time, Word routine) {
+void Vm::do_sread(const Instruction& insn, const Word* ops, int nops) {
+  const Word text_buf = (nops > 0) ? ops[0] : 0;
+  const Word parse_buf = (nops > 1) ? ops[1] : 0;
+  const Word time = (nops > 2) ? ops[2] : 0;
+  const Word routine = (nops > 3) ? ops[3] : 0;
   if (probe_active_) {
     end_probe();
     return;
@@ -785,52 +818,108 @@ void Vm::do_sread(Word text_buf, Word parse_buf, Word time, Word routine) {
   if (ver <= 3) {
     update_status_line();
   }
+  pending_store_ = ver >= 5 && insn.has_store;
+  pending_store_var_ = insn.store_var;
+
+  std::vector<std::uint16_t> terms;
+  std::string prefill;
+  if (ver >= 5) {
+    prefill = read_text_buffer_chars(text_buf);
+    host_.begin_line(prefill);
+    for (const Byte code : terminating_characters(mem_)) {
+      terms.push_back(code);
+    }
+  }
+
   const bool timed = ver >= 4 && time != 0 && routine != 0;
-  if (!timed) {
-    std::string line;
-    if (!host_.read_line(line)) {
-      pending_sread_ = true;
-      pending_text_ = text_buf;
-      pending_parse_ = parse_buf;
-      state_ = RunState::NeedInput;
+  auto ask_later = [&]() {
+    pending_sread_ = true;
+    pending_text_ = text_buf;
+    pending_parse_ = parse_buf;
+    state_ = RunState::NeedInput;
+  };
+
+  if (ver <= 4) {
+    if (!timed) {
+      std::string line;
+      if (!host_.read_line(line)) {
+        ask_later();
+        return;
+      }
+      complete_line(text_buf, parse_buf, line, 13);
       return;
     }
-    finish_sread(text_buf, parse_buf, line);
-    return;
+    std::string line;
+    for (;;) {
+      const int rc = host_.read_line_timed(line, static_cast<int>(time));
+      if (rc < 0) {
+        Word result = 0;
+        if (!call_interrupt(routine, result)) {
+          return;
+        }
+        if (result != 0) {
+          complete_line(text_buf, parse_buf, "", 13);
+          return;
+        }
+        host_.redraw_input(line);
+        continue;
+      }
+      if (rc == 0) {
+        ask_later();
+        return;
+      }
+      complete_line(text_buf, parse_buf, line, 13);
+      return;
+    }
   }
 
   std::string line;
+  std::uint16_t terminator = 13;
   for (;;) {
-    const int rc = host_.read_line_timed(line, static_cast<int>(time));
+    const int rc = host_.read_line_terminated(line, terminator, timed ? static_cast<int>(time) : 0, terms);
     if (rc < 0) {
       Word result = 0;
       if (!call_interrupt(routine, result)) {
         return;
       }
       if (result != 0) {
-        finish_sread(text_buf, parse_buf, "");
+        complete_line(text_buf, parse_buf, "", 0);
         return;
       }
       host_.redraw_input(line);
       continue;
     }
     if (rc == 0) {
-      pending_sread_ = true;
-      pending_text_ = text_buf;
-      pending_parse_ = parse_buf;
-      state_ = RunState::NeedInput;
+      // EOF or a host that will answer later. Do not call the host again here.
+      ask_later();
       return;
     }
-    finish_sread(text_buf, parse_buf, line);
+    if (terminator == 10) {
+      terminator = 13;
+    }
+    complete_line(text_buf, parse_buf, line, terminator);
     return;
   }
 }
 
-void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line) {
+void Vm::complete_line(Word text_buf, Word parse_buf, const std::string& line, Word terminator) {
+  const bool newline = terminator == 13 || terminator == 10;
+  finish_sread(text_buf, parse_buf, line, newline);
+  if (pending_store_) {
+    Word stored = terminator;
+    if (stored == 10) {
+      stored = 13;
+    }
+    do_store(pending_store_var_, stored);
+    pending_store_ = false;
+  }
+}
+
+void Vm::finish_sread(Word text_buf, Word parse_buf, const std::string& raw_line, bool newline) {
   const int ver = static_cast<int>(header_.version);
   std::string line = to_lower_zscii(raw_line);
 
-  echo_player_input(line);
+  echo_player_input(line, newline);
 
   if (ver <= 4) {
     const Byte maxlen = mem_.read8(text_buf);
@@ -1204,6 +1293,7 @@ void Vm::do_restore(const Instruction& insn) {
       // interrupt active. The next ordinary return would otherwise be stolen
       // and the PC pulled back to the old read.
       interrupts_.clear();
+      clear_undo();
     } catch (const std::exception& ex) {
       rollback();
       restore_soft_fail(insn, std::string("restore: ") + ex.what());
@@ -1227,6 +1317,9 @@ void Vm::note_screen_size() {
   if (screen_.window == 0 && screen_.cursor_row == screen_.rows) {
     screen_.cursor_row = rows;
   }
+  if (screen_.lower_cursor_row == screen_.rows) {
+    screen_.lower_cursor_row = rows;
+  }
   screen_.rows = rows;
   screen_.cols = cols;
 }
@@ -1249,6 +1342,14 @@ void Vm::reset_screen() {
   screen_.cursor_col = 1;
   screen_.style = 0;
   screen_.buffer_mode = true;
+  screen_.colour_fg = 1;
+  screen_.colour_bg = 1;
+  screen_.font = 1;
+  screen_.upper_colour_fg = 1;
+  screen_.upper_colour_bg = 1;
+  screen_.upper_font = 1;
+  screen_.lower_cursor_row = screen_.cursor_row;
+  screen_.lower_cursor_col = 1;
   if (ver >= 4) {
     host_.screen_erase_window(-1);
     host_.screen_split(0);
@@ -1256,6 +1357,10 @@ void Vm::reset_screen() {
     host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
     host_.screen_set_style(0);
     host_.screen_set_buffer_mode(true);
+  }
+  if (ver >= 5) {
+    apply_window_colour();
+    host_.screen_set_font(1);
   }
 }
 
@@ -1268,6 +1373,11 @@ void Vm::sync_screen_to_host() {
   host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
   host_.screen_set_style(applied_style());
   host_.screen_set_buffer_mode(screen_.buffer_mode);
+  if (mem_.read8(0x00) >= 5) {
+    apply_window_colour();
+    const int font = screen_.window == 1 ? screen_.upper_font : screen_.font;
+    host_.screen_set_font(font);
+  }
 }
 
 int Vm::applied_style() const {
@@ -1301,10 +1411,22 @@ void Vm::advance_cursor(Word zscii) {
   }
   if (zscii == 13) {
     screen_.cursor_col = 1;
+    if (static_cast<int>(header_.version) >= 5 && screen_.rows != 255 &&
+        screen_.cursor_row < screen_.rows) {
+      ++screen_.cursor_row;
+    }
+    if (static_cast<int>(header_.version) >= 5) {
+      screen_.lower_cursor_row = screen_.cursor_row;
+      screen_.lower_cursor_col = screen_.cursor_col;
+    }
     return;
   }
   if (screen_.cursor_col < width) {
     ++screen_.cursor_col;
+  }
+  if (static_cast<int>(header_.version) >= 5) {
+    screen_.lower_cursor_row = screen_.cursor_row;
+    screen_.lower_cursor_col = screen_.cursor_col;
   }
 }
 
@@ -1459,10 +1581,20 @@ void Vm::do_set_window(Word window) {
     host_.diagnostic("set_window: window out of range");
     return;
   }
+  const int ver = static_cast<int>(header_.version);
+  if (ver >= 5 && screen_.window == 0 && window == 1) {
+    screen_.lower_cursor_row = screen_.cursor_row;
+    screen_.lower_cursor_col = screen_.cursor_col;
+  }
   screen_.window = static_cast<int>(window);
   if (window == 0) {
-    screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
-    screen_.cursor_col = 1;
+    if (ver >= 5) {
+      screen_.cursor_row = screen_.lower_cursor_row < 1 ? 1 : screen_.lower_cursor_row;
+      screen_.cursor_col = screen_.lower_cursor_col < 1 ? 1 : screen_.lower_cursor_col;
+    } else {
+      screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
+      screen_.cursor_col = 1;
+    }
   } else {
     screen_.cursor_row = 1;
     screen_.cursor_col = 1;
@@ -1470,6 +1602,10 @@ void Vm::do_set_window(Word window) {
   host_.screen_set_window(screen_.window);
   host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
   host_.screen_set_style(applied_style());
+  if (ver >= 5) {
+    apply_window_colour();
+    host_.screen_set_font(window == 1 ? screen_.upper_font : screen_.font);
+  }
 }
 
 void Vm::do_erase_window(std::int16_t window) {
@@ -1481,10 +1617,17 @@ void Vm::do_erase_window(std::int16_t window) {
     return;
   }
   if (window == -1) {
+    const int ver = static_cast<int>(header_.version);
     screen_.upper_lines = 0;
     screen_.window = 0;
-    screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
+    if (ver >= 5) {
+      screen_.cursor_row = 1;
+    } else {
+      screen_.cursor_row = screen_.rows == 0 ? 1 : screen_.rows;
+    }
     screen_.cursor_col = 1;
+    screen_.lower_cursor_row = screen_.cursor_row;
+    screen_.lower_cursor_col = 1;
     host_.screen_erase_window(-1);
     host_.screen_split(0);
     host_.screen_set_window(0);
@@ -1591,6 +1734,368 @@ void Vm::do_buffer_mode(Word flag) {
   }
   screen_.buffer_mode = flag != 0;
   host_.screen_set_buffer_mode(screen_.buffer_mode);
+}
+
+void Vm::clear_undo() {
+  undo_valid_ = false;
+  undo_ = {};
+}
+
+int Vm::resolved_colour(int colour, bool foreground) const {
+  if (colour == 1) {
+    if (mem_.size() < 0x2E) {
+      return foreground ? 9 : 2;
+    }
+    return foreground ? mem_.read8(0x2D) : mem_.read8(0x2C);
+  }
+  return colour;
+}
+
+void Vm::apply_window_colour() {
+  const bool upper = screen_.window == 1;
+  const int fg = upper ? screen_.upper_colour_fg : screen_.colour_fg;
+  const int bg = upper ? screen_.upper_colour_bg : screen_.colour_bg;
+  host_.screen_set_colour(resolved_colour(fg, true), resolved_colour(bg, false));
+}
+
+void Vm::place_cursor(int row, int column) {
+  if (row < 1) {
+    row = 1;
+  }
+  if (column < 1) {
+    column = 1;
+  }
+  const int limit = (screen_.rows > 0 && screen_.rows != 255) ? screen_.rows : 255;
+  if (row > limit) {
+    row = limit;
+  }
+  screen_.cursor_row = row;
+  screen_.cursor_col = column;
+  if (screen_.window == 0) {
+    screen_.lower_cursor_row = row;
+    screen_.lower_cursor_col = column;
+  }
+  host_.screen_set_cursor(row, column);
+}
+
+void Vm::do_set_colour(Word foreground, Word background) {
+  if (static_cast<int>(header_.version) < 5) {
+    return;
+  }
+  auto accept = [](Word colour) -> int {
+    const auto signed_colour = static_cast<std::int16_t>(colour);
+    if (signed_colour == 0) {
+      return 0;
+    }
+    if (signed_colour < 0 || signed_colour == 1) {
+      return 1;
+    }
+    if (signed_colour >= 2 && signed_colour <= 15) {
+      return signed_colour;
+    }
+    return 0;
+  };
+  const int fg = accept(foreground);
+  const int bg = accept(background);
+  // Standards §8.3: Version 5 has one current colour pair. Each window keeps
+  // its own pair only in Version 6, which this build does not run.
+  if (fg != 0) {
+    screen_.colour_fg = fg;
+    screen_.upper_colour_fg = fg;
+  }
+  if (bg != 0) {
+    screen_.colour_bg = bg;
+    screen_.upper_colour_bg = bg;
+  }
+  apply_window_colour();
+}
+
+void Vm::do_set_font(const Instruction& insn, Word font) {
+  auto store = [&](Word value) {
+    if (insn.has_store) {
+      do_store(insn.store_var, value);
+    }
+  };
+  const bool upper = screen_.window == 1;
+  const int previous = upper ? screen_.upper_font : screen_.font;
+  if (font == 0) {
+    store(static_cast<Word>(previous));
+    return;
+  }
+  if (font != 1 && font != 3 && font != 4) {
+    store(0);
+    return;
+  }
+  if (upper) {
+    screen_.upper_font = static_cast<int>(font);
+  } else {
+    screen_.font = static_cast<int>(font);
+  }
+  host_.screen_set_font(static_cast<int>(font));
+  store(static_cast<Word>(previous));
+}
+
+void Vm::do_copy_table(Word first, Word second, Word size_word) {
+  const auto signed_size = static_cast<std::int16_t>(size_word);
+  int length = 0;
+  bool forward_only = false;
+  if (signed_size < 0) {
+    forward_only = true;
+    length = (size_word == 0x8000) ? 32768 : -static_cast<int>(signed_size);
+  } else {
+    length = static_cast<int>(signed_size);
+  }
+  if (second == 0) {
+    for (int i = 0; i < length; ++i) {
+      mem_.write8_game(static_cast<Address>(first) + static_cast<Address>(i), 0);
+    }
+    return;
+  }
+  if (length == 0) {
+    return;
+  }
+  const Address src = first;
+  const Address dst = second;
+  const bool backward = !forward_only && dst > src && dst < src + static_cast<Address>(length);
+  if (backward) {
+    for (int i = length - 1; i >= 0; --i) {
+      const auto off = static_cast<Address>(i);
+      mem_.write8_game(dst + off, mem_.read8(src + off));
+    }
+    return;
+  }
+  for (int i = 0; i < length; ++i) {
+    const auto off = static_cast<Address>(i);
+    mem_.write8_game(dst + off, mem_.read8(src + off));
+  }
+}
+
+void Vm::do_print_table(Word text, Word width, Word height, Word skip) {
+  if (width == 0 || height == 0) {
+    return;
+  }
+  const int start_col = screen_.cursor_col;
+  Address addr = text;
+  for (Word row = 0; row < height; ++row) {
+    if (row > 0) {
+      place_cursor(screen_.cursor_row + 1, start_col);
+    }
+    for (Word col = 0; col < width; ++col) {
+      if (addr >= mem_.size()) {
+        return;
+      }
+      print_zscii(mem_.read8(addr));
+      ++addr;
+    }
+    addr += skip;
+  }
+}
+
+void Vm::do_encode_text(Word text, Word length, Word from, Word coded) {
+  std::string slice;
+  slice.reserve(length);
+  for (Word i = 0; i < length; ++i) {
+    const Address addr = static_cast<Address>(text) + from + i;
+    if (addr >= mem_.size()) {
+      break;
+    }
+    slice.push_back(static_cast<char>(mem_.read8(addr)));
+  }
+  int words = 0;
+  const auto encoded = encode_dictionary_word(mem_, header_, slice, &words);
+  for (int i = 0; i < words; ++i) {
+    mem_.write16_game(static_cast<Address>(coded) + static_cast<Address>(i) * 2, encoded[static_cast<std::size_t>(i)]);
+  }
+}
+
+void Vm::do_throw(Word value, Word cookie) {
+  if (cookie == 0 || static_cast<std::size_t>(cookie) > stack_.frame_count()) {
+    fail("throw to an invalid stack frame");
+    return;
+  }
+  while (stack_.frame_count() > cookie) {
+    stack_.pop_frame();
+  }
+  while (!interrupts_.empty() && interrupts_.back().depth > cookie) {
+    interrupts_.pop_back();
+  }
+  do_return(value);
+}
+
+void Vm::do_check_arg_count(const Instruction& insn, Word argument) {
+  Byte supplied = 0;
+  if (stack_.has_frame()) {
+    supplied = stack_.current().arg_count;
+  }
+  do_branch(insn, argument >= 1 && supplied >= argument);
+}
+
+void Vm::do_print_unicode(Word code) {
+  const Word zscii = zscii_for_unicode(mem_, header_, code);
+  if (zscii != 0) {
+    print_zscii(zscii);
+    return;
+  }
+  const bool control = code < 32 || (code >= 0x7F && code < 0xA0);
+  if (control || !stream3_.empty() || probe_active_) {
+    print_zscii(static_cast<Word>('?'));
+    return;
+  }
+  if (stream1_) {
+    if (static_cast<int>(header_.version) >= 4 && screen_.window == 1) {
+      host_.screen_set_cursor(screen_.cursor_row, screen_.cursor_col);
+    }
+    host_.print_unicode(code);
+    advance_cursor(static_cast<Word>(' '));
+  }
+  if (stream2_on()) {
+    host_.transcript_char(static_cast<Word>('?'));
+  }
+}
+
+void Vm::do_save_undo(const Instruction& insn) {
+  if (!insn.has_store) {
+    fail("save_undo without store");
+    return;
+  }
+  if (!v4_header_.undo) {
+    do_store(insn.store_var, static_cast<Word>(-1));
+    return;
+  }
+  if (!interrupts_.empty()) {
+    host_.diagnostic("save_undo during a timed input routine");
+  }
+  try {
+    UndoSlot slot;
+    const Address dyn = header_.static_memory;
+    const Address n = std::min<Address>(dyn, static_cast<Address>(mem_.size()));
+    slot.dynamic.assign(mem_.data(), mem_.data() + n);
+    slot.frames = stack_.frames();
+    slot.eval = stack_.eval_stack();
+    slot.pc = pc_;
+    slot.store_var = insn.store_var;
+    undo_ = std::move(slot);
+    undo_valid_ = true;
+  } catch (const std::exception&) {
+    clear_undo();
+    do_store(insn.store_var, 0);
+    return;
+  }
+  do_store(insn.store_var, 1);
+}
+
+void Vm::do_restore_undo(const Instruction& insn) {
+  if (!undo_valid_) {
+    if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+  const UndoSlot slot = undo_;
+  clear_undo();
+  Word preserve = 0;
+  if (mem_.size() >= 0x12) {
+    preserve = static_cast<Word>(mem_.read16(0x10) & 0x0003);
+  }
+  const Address n = std::min<Address>(static_cast<Address>(slot.dynamic.size()),
+                                      static_cast<Address>(mem_.size()));
+  for (Address a = 0; a < n; ++a) {
+    mem_.write8(a, slot.dynamic[a]);
+  }
+  if (mem_.size() >= 0x12) {
+    Word flags = mem_.read16(0x10);
+    flags = static_cast<Word>((flags & ~static_cast<Word>(0x0003)) | preserve);
+    mem_.write16(0x10, flags);
+  }
+  stack_.load_state(slot.frames, slot.eval);
+  pc_ = slot.pc;
+  stream3_.clear();
+  pending_sread_ = false;
+  pending_store_ = false;
+  state_ = RunState::Running;
+  last_error_.clear();
+  interrupts_.clear();
+  header_ = parse_header(mem_);
+  objects_.reset(&mem_, &header_);
+  apply_rst_header_fields();
+  // The screen is still live. Standards §15 restore_undo does not redraw it,
+  // unlike Quetzal restore, whose save has no screen.
+  do_store(slot.store_var, 2);
+}
+
+namespace {
+
+std::string counted_ascii(const Memory& mem, Word addr) {
+  if (addr == 0 || addr >= mem.size()) {
+    return {};
+  }
+  const int count = mem.read8(addr);
+  std::string name;
+  name.reserve(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    const Address at = static_cast<Address>(addr) + 1u + static_cast<Address>(i);
+    if (at >= mem.size()) {
+      break;
+    }
+    const Byte byte = mem.read8(at);
+    if (byte >= 32 && byte < 127) {
+      name.push_back(static_cast<char>(byte));
+    }
+  }
+  return name;
+}
+
+}  // namespace
+
+void Vm::do_save_table(const Instruction& insn, const Word* ops, int nops) {
+  if (nops <= 0) {
+    do_save(insn);
+    return;
+  }
+  const Word table = ops[0];
+  const Word bytes = (nops > 1) ? ops[1] : 0;
+  const Word name_addr = (nops > 2) ? ops[2] : 0;
+  const bool prompt = (nops > 3) ? ops[3] != 0 : true;
+  std::vector<Byte> data;
+  data.reserve(bytes);
+  for (Word i = 0; i < bytes; ++i) {
+    const Address addr = static_cast<Address>(table) + i;
+    if (addr >= mem_.size()) {
+      break;
+    }
+    data.push_back(mem_.read8(addr));
+  }
+  const bool ok = host_.save_auxiliary(data, counted_ascii(mem_, name_addr), prompt);
+  if (insn.has_store) {
+    do_store(insn.store_var, ok ? 1 : 0);
+  }
+}
+
+void Vm::do_restore_table(const Instruction& insn, const Word* ops, int nops) {
+  if (nops <= 0) {
+    do_restore(insn);
+    return;
+  }
+  const Word table = ops[0];
+  const Word bytes = (nops > 1) ? ops[1] : 0;
+  const Word name_addr = (nops > 2) ? ops[2] : 0;
+  const bool prompt = (nops > 3) ? ops[3] != 0 : true;
+  std::vector<Byte> data;
+  const int loaded =
+      host_.restore_auxiliary(data, bytes, counted_ascii(mem_, name_addr), prompt);
+  if (loaded < 0) {
+    if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+  const int count = loaded < static_cast<int>(data.size()) ? loaded : static_cast<int>(data.size());
+  for (int i = 0; i < count; ++i) {
+    mem_.write8_game(static_cast<Address>(table) + static_cast<Address>(i), data[static_cast<std::size_t>(i)]);
+  }
+  if (insn.has_store) {
+    do_store(insn.store_var, static_cast<Word>(count));
+  }
 }
 
 }  // namespace quendor

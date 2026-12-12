@@ -34,6 +34,8 @@ class Vm {
 
   /// Complete a pending `sread` after `NeedInput` (or call directly from tests).
   bool provide_input(const std::string& line);
+  /// Same, with the ZSCII code that ended the line. 13 is newline.
+  bool provide_input_terminated(const std::string& line, Word terminator);
 
   [[nodiscard]] RunState state() const noexcept { return state_; }
   [[nodiscard]] Address pc() const noexcept { return pc_; }
@@ -90,8 +92,7 @@ class Vm {
     /// Flags 1 bit 0. Off until a host can draw colours.
     bool colours = false;
     /// When false, a V5 undo request (Flags 2 bit 4) is cleared.
-    /// Layer 2 turns this on once `save_undo` exists.
-    bool undo = false;
+    bool undo = true;
     /// Header `$2C`. Colour 2 is black.
     Byte default_background = 2;
     /// Header `$2D`. Colour 9 is white.
@@ -111,6 +112,17 @@ class Vm {
     int cursor_col = 1;
     int style = 0;
     bool buffer_mode = true;
+    /// Colour numbers. 1 means the header default. Version 5 keeps one pair,
+    /// copied into both windows. Version 6 would keep a pair per window.
+    int colour_fg = 1;
+    int colour_bg = 1;
+    int font = 1;
+    int upper_colour_fg = 1;
+    int upper_colour_bg = 1;
+    int upper_font = 1;
+    /// Lower-window cursor, remembered while the upper window is selected.
+    int lower_cursor_row = 24;
+    int lower_cursor_col = 1;
   };
   [[nodiscard]] const ScreenState& screen() const noexcept { return screen_; }
 
@@ -150,6 +162,18 @@ class Vm {
   bool pending_sread_ = false;
   Word pending_text_ = 0;
   Word pending_parse_ = 0;
+  bool pending_store_ = false;
+  Byte pending_store_var_ = 0;
+
+  struct UndoSlot {
+    std::vector<Byte> dynamic;
+    std::vector<CallFrame> frames;
+    std::vector<Word> eval;
+    Address pc = 0;
+    Byte store_var = 0;
+  };
+  bool undo_valid_ = false;
+  UndoSlot undo_;
 
   // Hidden "score" probe. Not part of the story state that the probe restores.
   struct ScoreCacheKey {
@@ -189,6 +213,8 @@ class Vm {
     bool pending_sread = false;
     Word pending_text = 0;
     Word pending_parse = 0;
+    bool pending_store = false;
+    Byte pending_store_var = 0;
     ScreenState screen;
   };
 
@@ -207,8 +233,9 @@ class Vm {
   void print_number(std::int16_t n);
 
   void output_stream_op(std::int16_t number, Word table);
-  void do_sread(Word text_buf, Word parse_buf, Word time, Word routine);
-  void finish_sread(Word text_buf, Word parse_buf, const std::string& line);
+  void do_sread(const Instruction& insn, const Word* ops, int nops);
+  void finish_sread(Word text_buf, Word parse_buf, const std::string& line, bool newline);
+  void complete_line(Word text_buf, Word parse_buf, const std::string& line, Word terminator);
   /// Run `packed` with no arguments. Returns false if the machine stopped
   /// or restarted before the routine returned. `result` is the return value.
   bool call_interrupt(Word packed, Word& result);
@@ -222,6 +249,22 @@ class Vm {
   void do_get_cursor(Word array);
   void do_set_text_style(Word style);
   void do_buffer_mode(Word flag);
+  void do_set_colour(Word foreground, Word background);
+  void do_set_font(const Instruction& insn, Word font);
+  void do_copy_table(Word first, Word second, Word size);
+  void do_print_table(Word text, Word width, Word height, Word skip);
+  void do_encode_text(Word text, Word length, Word from, Word coded);
+  void do_throw(Word value, Word cookie);
+  void do_check_arg_count(const Instruction& insn, Word argument);
+  void do_print_unicode(Word code);
+  void do_save_undo(const Instruction& insn);
+  void do_restore_undo(const Instruction& insn);
+  void do_save_table(const Instruction& insn, const Word* ops, int nops);
+  void do_restore_table(const Instruction& insn, const Word* ops, int nops);
+  void place_cursor(int row, int column);
+  [[nodiscard]] int resolved_colour(int colour, bool foreground) const;
+  void apply_window_colour();
+  void clear_undo();
   void reset_screen();
   void note_screen_size();
   void sync_screen_to_host();
@@ -236,7 +279,7 @@ class Vm {
   void end_probe();
   void do_tokenise(Word text_buf, Word parse_buf, Word dictionary, Word flag);
   [[nodiscard]] std::string read_text_buffer_chars(Word text_buf) const;
-  void echo_player_input(const std::string& line);
+  void echo_player_input(const std::string& line, bool newline);
 
   [[nodiscard]] bool stream2_on() const;
   void set_stream2(bool on);

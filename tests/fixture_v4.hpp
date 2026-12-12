@@ -23,7 +23,7 @@ class V4Story {
   static constexpr Address kParse = 0x0480;
   static constexpr Address kScratch = 0x0500;
 
-  V4Story(std::size_t size, Address static_base, Address main_pc);
+  V4Story(std::size_t size, Address static_base, Address main_pc, Byte version = 4);
 
   Address pc = 0;
   std::vector<Byte> image;
@@ -43,6 +43,8 @@ class V4Story {
   void var_op(int opcode, const std::vector<V4Operand>& operands, int store_var = -1,
               bool extra_types = false, int branch_offset = -1);
   void form_2op(int opcode, const std::vector<V4Operand>& operands, int store_var = -1);
+  /// Extended form (`0xBE`). `store_var` < 0 means the opcode does not store.
+  void ext_op(int opcode, const std::vector<V4Operand>& operands, int store_var = -1);
   void routine_header(Address addr, Byte nlocals);
 
   [[nodiscard]] std::vector<Byte> finish();

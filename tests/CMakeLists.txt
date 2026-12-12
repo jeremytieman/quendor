@@ -3,6 +3,7 @@ add_executable(quendor_tests
   fixture_v3.cpp
   test_v4_structures.cpp
   test_v5_structures.cpp
+  test_v5_opcodes.cpp
   fixture_v4.cpp
   test_v4_opcodes.cpp
   test_tui_screen.cpp

@@ -102,9 +102,10 @@ void test_v5_header_fields() {
   expect(vm.memory().read16(0x24) == 24, "screen height in units matches lines");
   expect(vm.memory().read8(0x26) == 1 && vm.memory().read8(0x27) == 1, "font cell is 1x1");
   expect(vm.memory().read8(0x01) == 0, "colour stays off until the host asks");
-  expect((vm.memory().read16(0x10) & 0x01F8) == 0, "unsupported Flags 2 requests are cleared");
-  expect(vm.memory().read8(0x32) == 0 && vm.memory().read8(0x33) == 0,
-         "V5 revision stays 0.0 until the opcodes claim it");
+  expect((vm.memory().read16(0x10) & 0x01E8) == 0,
+         "picture, mouse, colour, sound, and menu requests are cleared");
+  expect((vm.memory().read16(0x10) & 0x0010) != 0, "undo request is kept");
+  expect(vm.memory().read8(0x32) == 1 && vm.memory().read8(0x33) == 0, "V5 claims Standard 1.0");
 
   quendor::Vm::V4Header cfg = vm.v4_header();
   cfg.colours = true;
