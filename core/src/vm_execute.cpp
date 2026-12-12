@@ -1,5 +1,6 @@
 #include "quendor/vm.hpp"
 #include "quendor/text.hpp"
+#include "quendor/unicode.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -317,6 +318,12 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 26:  // call_2n
         do_call(a, &b, 1, true, 0);
         return;
+      case 27:  // set_colour
+        do_set_colour(a, b);
+        return;
+      case 28:  // throw
+        do_throw(a, b);
+        return;
       default:
         fail("unimplemented 2OP");
         return;
@@ -341,9 +348,8 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 3:
         objects_.put_prop(ops[0], ops[1], ops[2]);
         return;
-      case 4:  // sread / read
-        do_sread(ops[0], (nops > 1) ? ops[1] : 0, (nops > 2) ? ops[2] : 0,
-                 (nops > 3) ? ops[3] : 0);
+      case 4:  // sread / aread
+        do_sread(insn, ops, nops);
         return;
       case 0x1b: {  // tokenise (VAR:251) — 03b §11.1.6
         const Word text = (nops > 0) ? ops[0] : 0;
@@ -420,11 +426,37 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
       case 23:  // scan_table
         do_scan_table(insn, ops, nops);
         return;
+      case 24:  // not (V5)
+        store(static_cast<Word>(~((nops > 0) ? ops[0] : 0)));
+        return;
       case 25: {  // call_vn
-        const Word packed = ops[0];
-        do_call(packed, ops + 1, nops - 1, true, 0);
+        const Word packed = (nops > 0) ? ops[0] : 0;
+        const Word* args = (nops > 1) ? ops + 1 : nullptr;
+        const int nargs = (nops > 1) ? nops - 1 : 0;
+        do_call(packed, args, nargs, true, 0);
         return;
       }
+      case 26: {  // call_vn2
+        const Word packed = (nops > 0) ? ops[0] : 0;
+        const Word* args = (nops > 1) ? ops + 1 : nullptr;
+        const int nargs = (nops > 1) ? nops - 1 : 0;
+        do_call(packed, args, nargs, true, 0);
+        return;
+      }
+      case 28:  // encode_text
+        do_encode_text((nops > 0) ? ops[0] : 0, (nops > 1) ? ops[1] : 0, (nops > 2) ? ops[2] : 0,
+                       (nops > 3) ? ops[3] : 0);
+        return;
+      case 29:  // copy_table
+        do_copy_table((nops > 0) ? ops[0] : 0, (nops > 1) ? ops[1] : 0, (nops > 2) ? ops[2] : 0);
+        return;
+      case 30:  // print_table. Height defaults to 1, skip to 0.
+        do_print_table((nops > 0) ? ops[0] : 0, (nops > 1) ? ops[1] : 0, (nops > 2) ? ops[2] : 1,
+                       (nops > 3) ? ops[3] : 0);
+        return;
+      case 31:  // check_arg_count
+        do_check_arg_count(insn, (nops > 0) ? ops[0] : 0);
+        return;
       default:
         fail("unimplemented VAR op " + std::to_string(insn.opcode));
         return;
@@ -439,18 +471,99 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
   fail("unimplemented instruction form");
 }
 
-void Vm::execute_extended(const Instruction& insn, const Word* ops, int nops) {
-  (void)ops;
-  (void)nops;
-  // EXT:29 and above are ignored (Standards §14.2.1). buffer_screen stores,
-  // so a story that emits it still gets a result and stays aligned.
-  if (insn.opcode >= 29) {
-    if (insn.has_store) {
-      do_store(insn.store_var, 0);
-    }
-    return;
+namespace {
+
+// Shift counts outside -15..15 are undefined by the Standard. They are defined
+// here so a count of 16 or -16 cannot hit a language-level shift.
+Word logical_shift(Word number, int places) {
+  if (places >= 16 || places <= -16) {
+    return 0;
   }
-  fail("unimplemented extended opcode " + std::to_string(insn.opcode));
+  const auto value = static_cast<std::uint32_t>(number);
+  if (places >= 0) {
+    return static_cast<Word>((value << static_cast<unsigned>(places)) & 0xFFFFu);
+  }
+  return static_cast<Word>(value >> static_cast<unsigned>(-places));
+}
+
+Word arithmetic_shift(Word number, int places) {
+  if (places >= 16) {
+    return 0;
+  }
+  if (places <= -16) {
+    return (number & 0x8000) != 0 ? static_cast<Word>(0xFFFF) : 0;
+  }
+  if (places >= 0) {
+    return logical_shift(number, places);
+  }
+  const unsigned amount = static_cast<unsigned>(-places);
+  const auto value = static_cast<std::uint32_t>(number);
+  auto shifted = static_cast<Word>(value >> amount);
+  if ((number & 0x8000) != 0) {
+    const auto mask = static_cast<Word>(0xFFFFu << (16u - amount));
+    shifted = static_cast<Word>(shifted | mask);
+  }
+  return shifted;
+}
+
+}  // namespace
+
+void Vm::execute_extended(const Instruction& insn, const Word* ops, int nops) {
+  auto store = [&](Word value) {
+    if (insn.has_store) {
+      do_store(insn.store_var, value);
+    }
+  };
+  const Word a = (nops > 0) ? ops[0] : 0;
+  const Word b = (nops > 1) ? ops[1] : 0;
+  switch (insn.opcode) {
+    case 0:
+      do_save_table(insn, ops, nops);
+      return;
+    case 1:
+      do_restore_table(insn, ops, nops);
+      return;
+    case 2:
+      store(logical_shift(a, static_cast<std::int16_t>(b)));
+      return;
+    case 3:
+      store(arithmetic_shift(a, static_cast<std::int16_t>(b)));
+      return;
+    case 4:
+      do_set_font(insn, a);
+      return;
+    case 9:
+      do_save_undo(insn);
+      return;
+    case 10:
+      do_restore_undo(insn);
+      return;
+    case 11:
+      do_print_unicode(a);
+      return;
+    case 12: {
+      Word bits = 0;
+      const bool control = a < 32 || (a >= 0x7F && a < 0xA0);
+      if (!control) {
+        bits = static_cast<Word>(bits | 1);
+      }
+      if (zscii_for_unicode(mem_, header_, a) != 0) {
+        bits = static_cast<Word>(bits | 2);
+      }
+      store(bits);
+      return;
+    }
+    default:
+      // V6 picture and window opcodes, set_true_colour, and EXT:29+ do not
+      // halt a Version 5 story. A store result is 0 so the next opcode stays
+      // aligned. See decision 0009.
+      if (insn.opcode >= 5) {
+        store(0);
+        return;
+      }
+      fail("unimplemented extended opcode " + std::to_string(insn.opcode));
+      return;
+  }
 }
 
 }  // namespace quendor

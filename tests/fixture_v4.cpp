@@ -4,9 +4,9 @@
 
 namespace quendor::test {
 
-V4Story::V4Story(std::size_t size, Address static_base_in, Address main_pc)
+V4Story::V4Story(std::size_t size, Address static_base_in, Address main_pc, Byte version)
     : pc(main_pc), image(size, 0), static_base(static_base_in) {
-  image[0x00] = 4;
+  image[0x00] = version;
   image[0x02] = 0;
   image[0x03] = 1;
   image[0x04] = static_cast<Byte>((static_base >> 8) & 0xFF);
@@ -113,9 +113,34 @@ void V4Story::form_2op(int opcode, const std::vector<V4Operand>& operands, int s
   }
 }
 
+void V4Story::ext_op(int opcode, const std::vector<V4Operand>& operands, int store_var) {
+  emit(0xBE);
+  emit(static_cast<Byte>(opcode));
+  Byte packed = 0;
+  for (int i = 0; i < 4; ++i) {
+    const int kind = (i < static_cast<int>(operands.size())) ? operands[static_cast<std::size_t>(i)].kind : 3;
+    packed = static_cast<Byte>(packed | (kind << (6 - 2 * i)));
+  }
+  emit(packed);
+  for (const V4Operand& op : operands) {
+    if (op.kind == 0) {
+      emit16(op.value);
+    } else {
+      emit(static_cast<Byte>(op.value & 0xFF));
+    }
+  }
+  if (store_var >= 0) {
+    emit(static_cast<Byte>(store_var));
+  }
+}
+
 void V4Story::routine_header(Address addr, Byte nlocals) {
   image[addr] = nlocals;
-  pc = addr + 1 + static_cast<Address>(nlocals) * 2;
+  if (image[0x00] >= 5) {
+    pc = addr + 1;
+  } else {
+    pc = addr + 1 + static_cast<Address>(nlocals) * 2;
+  }
 }
 
 std::vector<Byte> V4Story::finish() {
