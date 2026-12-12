@@ -28,6 +28,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val inputEnabled = MutableLiveData(false)
     val prefillText = MutableLiveData("")
     val lineTerminators = MutableLiveData<List<Int>>(emptyList())
+    val keyWait = MutableLiveData(false)
     val upperMarks = MutableLiveData<List<StorySpans.Mark>>(emptyList())
 
     /** Set when the player closes the keyboard. Sending a command does not. */
@@ -597,9 +598,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun requestKey(timeoutTenths: Int): Int {
-        showPulled(pullScreen())
         val future = CompletableFuture<Int>()
         synchronized(promptLock) { keyFuture = future }
+        main.post { keyWait.value = true }
+        showPulled(pullScreen())
         return try {
             if (timeoutTenths > 0) {
                 future.get(timeoutTenths * 100L, TimeUnit.MILLISECONDS)
@@ -616,6 +618,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                     keyFuture = null
                 }
             }
+            main.post { keyWait.value = false }
         }
     }
 
