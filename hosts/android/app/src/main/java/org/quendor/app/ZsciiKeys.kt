@@ -16,8 +16,33 @@ object ZsciiKeys {
     fun isNavigation(zscii: Int): Boolean =
         zscii in 129..132 || zscii in 133..144
 
+    /** Arrows, F-keys, Enter, and Escape. These are the on-screen keys for `read_char`. */
+    fun isSingleKey(zscii: Int): Boolean =
+        zscii == 13 || zscii == 27 || isNavigation(zscii)
+
     /** True when `zscii` is one of the story's expanded terminating characters. */
     fun isListedTerminator(zscii: Int, table: List<Int>): Boolean = table.contains(zscii)
+
+    /**
+     * A line read shows a button only when Version 5 lists that code in `$2E`.
+     * A single-key read shows arrows, F-keys, Enter, and Escape on whatever
+     * version asked for the key.
+     */
+    fun showNavButton(
+        zscii: Int,
+        version: Int,
+        lineWait: Boolean,
+        keyWait: Boolean,
+        terminators: List<Int>,
+    ): Boolean {
+        if (keyWait && isSingleKey(zscii)) {
+            return true
+        }
+        return version >= 5 && lineWait && isListedTerminator(zscii, terminators)
+    }
+
+    /** The ZSCII code a single-key button delivers. It is the key itself. */
+    fun readCharZscii(button: Int): Int = button
 
     fun from(keyCode: Int, unicode: Int): Int {
         when (keyCode) {
@@ -27,6 +52,7 @@ object ZsciiKeys {
             DPAD_RIGHT -> return 132
             DEL -> return 8
             ENTER -> return 13
+            KeyEvent.KEYCODE_ESCAPE -> return 27
         }
         if (keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
             return functionKey(keyCode - KeyEvent.KEYCODE_F1)

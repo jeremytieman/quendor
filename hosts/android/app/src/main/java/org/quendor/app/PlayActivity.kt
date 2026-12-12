@@ -155,6 +155,7 @@ class PlayActivity : AppCompatActivity() {
         }
         model.inputEnabled.observe(this) { updateNavVisibility() }
         model.lineTerminators.observe(this) { updateNavVisibility() }
+        model.keyWait.observe(this) { updateNavVisibility() }
         model.prefillText.observe(this) { text ->
             if (!text.isNullOrEmpty() && binding.command.text.isNullOrEmpty()) {
                 binding.command.setText(text)
@@ -462,13 +463,16 @@ class PlayActivity : AppCompatActivity() {
             getString(R.string.nav_down) to 130,
             getString(R.string.nav_left) to 131,
             getString(R.string.nav_right) to 132,
-        ) + (0 until 12).map { index -> "F${index + 1}" to ZsciiKeys.functionKey(index) }
+        ) + (0 until 12).map { index -> "F${index + 1}" to ZsciiKeys.functionKey(index) } + listOf(
+            getString(R.string.nav_enter) to 13,
+            getString(R.string.nav_esc) to 27,
+        )
         for ((label, code) in specs) {
             val button = Button(this)
             button.text = label
             button.isAllCaps = false
             button.visibility = View.GONE
-            button.setOnClickListener { sendTerminator(code) }
+            button.setOnClickListener { pressNav(code) }
             navButtons.add(button to code)
             binding.navKeys.addView(button)
         }
@@ -477,15 +481,24 @@ class PlayActivity : AppCompatActivity() {
 
     private fun updateNavVisibility() {
         val version = model.storyVersion.value ?: 0
-        val waiting = model.inputEnabled.value == true || model.hasLineWait()
+        val lineWait = model.inputEnabled.value == true || model.hasLineWait()
+        val keyWait = model.keyWait.value == true || model.hasKeyWait()
         val terms = model.lineTerminators.value.orEmpty()
         var any = false
         for ((button, code) in navButtons) {
-            val show = version >= 5 && waiting && terms.contains(code)
+            val show = ZsciiKeys.showNavButton(code, version, lineWait, keyWait, terms)
             button.visibility = if (show) View.VISIBLE else View.GONE
             any = any || show
         }
         binding.navScroll.visibility = if (any) View.VISIBLE else View.GONE
+    }
+
+    private fun pressNav(zscii: Int) {
+        if (model.keyWait.value == true || model.hasKeyWait()) {
+            model.postKey(ZsciiKeys.readCharZscii(zscii))
+            return
+        }
+        sendTerminator(zscii)
     }
 
     private fun sendTerminator(zscii: Int) {
