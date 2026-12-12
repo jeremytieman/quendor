@@ -3,6 +3,7 @@
 #include "fixture_v4.hpp"
 #include "utf16_utf8.hpp"
 
+#include "quendor/font3.hpp"
 #include "quendor/vm.hpp"
 #include "quendor/zscii_utf8.hpp"
 
@@ -271,6 +272,32 @@ void test_v4_quetzal_callback() {
 
 }  // namespace
 
+void test_v5_font3_and_colour() {
+  quendor::AndroidHost host;
+  host.screen_set_colour(6, 2);
+  host.screen_set_font(3);
+  host.screen_split(1);
+  host.set_grid_columns(4);
+  host.screen_set_window(1);
+  host.screen_set_cursor(1, 1);
+  host.print_char(33);
+  const std::string arrow = quendor::font3_utf8(33);
+  expect(host.upper_text().find(arrow) != std::string::npos, "upper window draws font 3 as an arrow");
+  const auto table = host.upper_style_table();
+  expect(!table.empty() && (table[0] & 8) != 0, "font 3 forces a monospace style bit");
+  expect(((table[0] >> 16) & 0xFF) == 6, "upper cell keeps the foreground colour");
+  expect(((table[0] >> 24) & 0xFF) == 2, "upper cell keeps the background colour");
+
+  host.screen_set_window(0);
+  host.screen_set_font(1);
+  host.screen_set_colour(9, 2);
+  host.print_unicode(0x03B1);
+  const std::string text = host.take_text();
+  expect(text == quendor::utf8_of(0x03B1), "print_unicode reaches the lower window");
+  const auto styles = host.take_style_table();
+  expect(!styles.empty() && ((styles[0] >> 16) & 0xFF) == 9, "lower run keeps the foreground colour");
+}
+
 int run_android_host_tests() {
   test_utf16_emoji_is_utf8();
   test_host_buffer();
@@ -280,5 +307,6 @@ int run_android_host_tests() {
   test_v4_style_length_is_utf16();
   test_v4_session_resumes_upper_window();
   test_v4_quetzal_callback();
+  test_v5_font3_and_colour();
   return g_fail;
 }

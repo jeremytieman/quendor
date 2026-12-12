@@ -16,6 +16,14 @@ class ZsciiKeysTest {
         assertEquals(0, ZsciiKeys.from(0, 0))
         assertEquals(155, ZsciiKeys.fromUnicode(0x00E4))
         assertEquals(0, ZsciiKeys.fromUnicode(0x1F600))
+        assertEquals(133, ZsciiKeys.from(ZsciiKeys.F1, 0))
+        assertEquals(144, ZsciiKeys.from(ZsciiKeys.F12, 0))
+        assertTrue(ZsciiKeys.isNavigation(129))
+        assertTrue(ZsciiKeys.isNavigation(144))
+        assertFalse(ZsciiKeys.isNavigation(13))
+        assertEquals(0xFF3D6FBF.toInt(), StorySpans.argb(6))
+        assertEquals(6, StorySpans.foreground(2 or (6 shl 16) or (2 shl 24)))
+        assertEquals(2, StorySpans.background(2 or (6 shl 16) or (2 shl 24)))
     }
 }
 
