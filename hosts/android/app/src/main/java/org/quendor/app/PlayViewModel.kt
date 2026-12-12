@@ -27,6 +27,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val statusRight = MutableLiveData("")
     val inputEnabled = MutableLiveData(false)
     val prefillText = MutableLiveData("")
+    val lineTerminators = MutableLiveData<List<Int>>(emptyList())
     val upperMarks = MutableLiveData<List<StorySpans.Mark>>(emptyList())
 
     /** Set when the player closes the keyboard. Sending a command does not. */
@@ -61,6 +62,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var keyFuture: CompletableFuture<Int>? = null
     private var lineFuture: CompletableFuture<String?>? = null
     private var awaitedLineText = ""
+    private var submittedTerminator = 13
     private val spanMarks = ArrayList<StorySpans.Mark>()
     private var freshMarks = emptyList<StorySpans.Mark>()
     private var upperSnapshot = ""
@@ -81,6 +83,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 override fun awaitLine(timeoutTenths: Int): Int = requestLine(timeoutTenths)
 
                 override fun awaitedLine(): String = awaitedLineText
+
+                override fun awaitedLineTerminator(): Int = submittedTerminator
             })
             ready = true
         } catch (error: Throwable) {
@@ -123,7 +127,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     fun submit(line: String) = submitTerminated(line, 13)
 
     fun submitTerminated(line: String, terminator: Int) {
-        if (completeWait(line)) {
+        if (completeWait(line, terminator)) {
             return
         }
         if (!ready || inputEnabled.value != true) {
@@ -408,6 +412,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             fixedPitch.value = screenFixed
             hasStory.value = true
             inputEnabled.value = state == RunState.NEED_INPUT
+            lineTerminators.value = if (state == RunState.NEED_INPUT) engine.terminators().toList() else emptyList()
             banner.value = null
             storyStarts.value = (storyStarts.value ?: 0) + 1
         }
@@ -492,6 +497,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val sessionOk = turn.blob == null ||
             store.write(turn.blob, turn.left, turn.right, edit.text, turn.fixed, turn.upper)
         val prefill = if (turn.input) engine.takePrefill() else ""
+        val terms = if (turn.input) engine.terminators().toList() else emptyList()
         val upper = StorySpans.marksFor(0, turn.upper, turn.upperTable)
         val marks = spanMarks.toList()
         main.post {
@@ -507,9 +513,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             hasStory.value = true
             inputEnabled.value = turn.input
             upperMarks.value = upper
-            if (prefill.isNotEmpty()) {
-                prefillText.value = prefill
-            }
+            prefillText.value = prefill
+            lineTerminators.value = terms
             banner.value = if (sessionOk) null else "Could not write the session."
             if (newStory) {
                 storyStarts.value = (storyStarts.value ?: 0) + 1
@@ -536,7 +541,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun completeWait(line: String): Boolean {
+    private fun completeWait(line: String, terminator: Int): Boolean {
         val key = synchronized(promptLock) { keyFuture }
         if (key != null) {
             val zscii = if (line.isEmpty()) 13 else ZsciiKeys.fromUnicode(line.codePointAt(0))
@@ -547,6 +552,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
         val pending = synchronized(promptLock) { lineFuture }
         if (pending != null) {
+            submittedTerminator = if (terminator == 10) 13 else terminator
             pending.complete(line)
             return true
         }
@@ -615,6 +621,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun requestLine(timeoutTenths: Int): Int {
         showPulled(pullScreen())
+        submittedTerminator = 13
+        val terms = engine.terminators().toList()
+        main.post { lineTerminators.value = terms }
         val future = CompletableFuture<String?>()
         synchronized(promptLock) { lineFuture = future }
         return try {
@@ -638,6 +647,12 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 if (lineFuture === future) {
                     lineFuture = null
                 }
+            }
+            main.post {
+                if (lineTerminators.value !== terms) {
+                    return@post
+                }
+                lineTerminators.value = emptyList()
             }
         }
     }

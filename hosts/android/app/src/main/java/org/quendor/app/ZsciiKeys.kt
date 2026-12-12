@@ -1,5 +1,7 @@
 package org.quendor.app
 
+import android.view.KeyEvent
+
 /** Map a key code and Unicode scalar to a ZSCII input code. 0 means ignore. */
 object ZsciiKeys {
     const val DPAD_UP = 19
@@ -8,13 +10,14 @@ object ZsciiKeys {
     const val DPAD_RIGHT = 22
     const val DEL = 67
     const val ENTER = 66
-    const val F1 = 131
-    const val F12 = 142
 
     fun functionKey(index: Int): Int = 133 + index
 
     fun isNavigation(zscii: Int): Boolean =
         zscii in 129..132 || zscii in 133..144
+
+    /** True when `zscii` is one of the story's expanded terminating characters. */
+    fun isListedTerminator(zscii: Int, table: List<Int>): Boolean = table.contains(zscii)
 
     fun from(keyCode: Int, unicode: Int): Int {
         when (keyCode) {
@@ -25,8 +28,8 @@ object ZsciiKeys {
             DEL -> return 8
             ENTER -> return 13
         }
-        if (keyCode in F1..F12) {
-            return functionKey(keyCode - F1)
+        if (keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
+            return functionKey(keyCode - KeyEvent.KEYCODE_F1)
         }
         if (unicode == 10 || unicode == 13) {
             return 13
