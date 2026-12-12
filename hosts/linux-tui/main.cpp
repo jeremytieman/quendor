@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
@@ -5,12 +6,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "quendor/host_port.hpp"
@@ -19,12 +22,15 @@
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
+#include "keys.hpp"
 #include "word_wrap.hpp"
 
 namespace {
 
 volatile sig_atomic_t g_winch_pending = 0;
 volatile sig_atomic_t g_term_dirty = 0;
+volatile sig_atomic_t g_raw_on = 0;
+termios g_saved_termios{};
 
 // Exact teardown, in order: scroll region, attributes, cursor, alternate screen.
 // write() only — safe to call from a signal handler. Idempotent.
@@ -43,6 +49,12 @@ void block_fatal_signals(sigset_t* old) {
 void restore_terminal() {
   sigset_t old;
   block_fatal_signals(&old);
+  // Also runs from the fatal-signal handler. Put the tty back before the
+  // process dies so the shell is not left with echo off.
+  if (g_raw_on) {
+    g_raw_on = 0;
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
+  }
   if (g_term_dirty) {
     g_term_dirty = 0;
     const ssize_t n = ::write(STDOUT_FILENO, kTeardown, sizeof(kTeardown) - 1);
@@ -68,6 +80,44 @@ void on_fatal_signal(int sig) {
   ::raise(sig);
 }
 
+class RawInput {
+ public:
+  bool enter() {
+    if (::isatty(STDIN_FILENO) != 1) {
+      return false;
+    }
+    if (::tcgetattr(STDIN_FILENO, &old_) != 0) {
+      return false;
+    }
+    termios next = old_;
+    next.c_lflag &= ~(ICANON | ECHO);
+    next.c_cc[VMIN] = 0;
+    next.c_cc[VTIME] = 0;
+    g_saved_termios = old_;
+    if (::tcsetattr(STDIN_FILENO, TCSANOW, &next) != 0) {
+      return false;
+    }
+    g_raw_on = 1;
+    on_ = true;
+    return true;
+  }
+
+  ~RawInput() { leave(); }
+
+  void leave() {
+    if (!on_) {
+      return;
+    }
+    on_ = false;
+    g_raw_on = 0;
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &old_);
+  }
+
+ private:
+  termios old_{};
+  bool on_ = false;
+};
+
 class StdioHost final : public quendor::HostPort {
  public:
   std::string save_path = "quendor.sav";
@@ -75,8 +125,23 @@ class StdioHost final : public quendor::HostPort {
   bool prompt_paths = true;
   bool force_line_status = false;
   bool screen_mode_ = false;
+  int story_version_ = 3;
   int rows_ = 24;
   int cols_ = 80;
+  int upper_lines_ = 0;
+  int window_ = 0;
+  int cursor_row_ = 1;
+  int cursor_col_ = 1;
+  int style_ = 0;
+  std::string editing_;
+  struct Cell {
+    std::string glyph = " ";
+    int style = 0;
+  };
+  std::vector<Cell> grid_;
+  int grid_cols_ = 0;
+  /// Called after a terminal resize so the VM can rewrite header $20/$21.
+  std::function<void(int rows, int cols)> on_resize;
   int last_out_ = 0;
   std::string status_left_;
   std::string status_right_;
@@ -142,6 +207,18 @@ class StdioHost final : public quendor::HostPort {
     if (cols_ < 1) {
       cols_ = 1;
     }
+    if (story_version_ >= 4) {
+      if (upper_lines_ > rows_) {
+        upper_lines_ = rows_;
+      }
+      ensure_grid();
+      apply_scroll_region();
+      paint_upper_all();
+      if (on_resize) {
+        on_resize(rows_, cols_);
+      }
+      return;
+    }
     // New scroll region first so row 1 stays outside it, then erase and redraw the bar.
     std::fprintf(stdout, "\033[%d;%dr\033[1;1H\033[2K", 2, rows_);
     std::fflush(stdout);
@@ -159,10 +236,16 @@ class StdioHost final : public quendor::HostPort {
     }
     g_term_dirty = 1;
     screen_mode_ = true;
-    // Alternate screen, clear it, then the scroll region under a fixed status row.
-    std::fprintf(stdout, "\033[?1049h\033[2J\033[H\033[%d;%dr\033[2;1H", 2, rows_);
-    std::fflush(stdout);
-    paint_status();
+    if (story_version_ >= 4) {
+      // No interpreter status row. The game draws the upper window itself.
+      std::fprintf(stdout, "\033[?1049h\033[2J\033[H\033[1;%dr\033[%d;1H", rows_, rows_);
+      std::fflush(stdout);
+    } else {
+      // Alternate screen, clear it, then the scroll region under a fixed status row.
+      std::fprintf(stdout, "\033[?1049h\033[2J\033[H\033[%d;%dr\033[2;1H", 2, rows_);
+      std::fflush(stdout);
+      paint_status();
+    }
 
     static bool exit_hook = false;
     if (!exit_hook) {
@@ -188,6 +271,10 @@ class StdioHost final : public quendor::HostPort {
     if (zscii == 0) {
       return;
     }
+    if (story_version_ >= 4 && window_ == 1 && screen_mode_) {
+      paint_upper_char(zscii);
+      return;
+    }
     if (zscii == 13) {
       lower_.newline();
     } else {
@@ -196,7 +283,182 @@ class StdioHost final : public quendor::HostPort {
     last_out_ = lower_.last_visible();
   }
 
+  void screen_split(int upper_lines) override {
+    if (story_version_ < 4) {
+      return;
+    }
+    upper_lines_ = upper_lines < 0 ? 0 : upper_lines;
+    if (rows_ > 0 && upper_lines_ > rows_) {
+      upper_lines_ = rows_;
+    }
+    ensure_grid();
+    apply_scroll_region();
+    if (screen_mode_) {
+      paint_upper_all();
+    }
+  }
+
+  void screen_set_window(int window) override {
+    window_ = window;
+    if (!screen_mode_ || story_version_ < 4) {
+      return;
+    }
+    if (window == 0) {
+      std::fprintf(stdout, "\033[%d;1H", rows_ < 1 ? 1 : rows_);
+    } else {
+      std::fprintf(stdout, "\033[%d;%dH", cursor_row_ < 1 ? 1 : cursor_row_,
+                   cursor_col_ < 1 ? 1 : cursor_col_);
+    }
+    std::fflush(stdout);
+  }
+
+  void screen_set_cursor(int line, int column) override {
+    cursor_row_ = line < 1 ? 1 : line;
+    cursor_col_ = column < 1 ? 1 : column;
+    if (screen_mode_ && story_version_ >= 4 && window_ == 1) {
+      std::fprintf(stdout, "\033[%d;%dH", cursor_row_, cursor_col_);
+      std::fflush(stdout);
+    }
+  }
+
+  void screen_erase_window(int window) override {
+    if (!screen_mode_ || story_version_ < 4) {
+      if (window == -1) {
+        upper_lines_ = 0;
+        window_ = 0;
+        grid_.clear();
+      }
+      return;
+    }
+    if (window == -1) {
+      upper_lines_ = 0;
+      window_ = 0;
+      grid_.clear();
+      std::fprintf(stdout, "\033[r\033[2J\033[%d;1H", rows_ < 1 ? 1 : rows_);
+      std::fflush(stdout);
+      lower_.reset_column();
+      return;
+    }
+    if (window == -2) {
+      grid_.assign(grid_.size(), Cell{});
+      std::fputs("\033[2J", stdout);
+      apply_scroll_region();
+      std::fflush(stdout);
+      lower_.reset_column();
+      return;
+    }
+    if (window == 1) {
+      const int cols = cols_ < 1 ? 1 : cols_;
+      for (int row = 1; row <= upper_lines_; ++row) {
+        std::fprintf(stdout, "\033[%d;1H\033[2K", row);
+        for (int col = 0; col < cols; ++col) {
+          const std::size_t idx = static_cast<std::size_t>((row - 1) * cols + col);
+          if (idx < grid_.size()) {
+            grid_[idx] = Cell{};
+          }
+        }
+      }
+      std::fflush(stdout);
+      return;
+    }
+    if (window == 0) {
+      const int top = upper_lines_ + 1;
+      std::fprintf(stdout, "\033[%d;1H\033[J", top < 1 ? 1 : top);
+      std::fflush(stdout);
+      lower_.reset_column();
+    }
+  }
+
+  void screen_erase_line() override {
+    if (!screen_mode_ || story_version_ < 4) {
+      return;
+    }
+    if (window_ == 1) {
+      const int cols = cols_ < 1 ? 1 : cols_;
+      if (cursor_row_ >= 1 && cursor_row_ <= upper_lines_) {
+        for (int col = cursor_col_; col <= cols; ++col) {
+          const std::size_t idx =
+              static_cast<std::size_t>((cursor_row_ - 1) * cols + (col - 1));
+          if (idx < grid_.size()) {
+            grid_[idx] = Cell{};
+          }
+        }
+      }
+      std::fprintf(stdout, "\033[%d;%dH\033[K", cursor_row_ < 1 ? 1 : cursor_row_,
+                   cursor_col_ < 1 ? 1 : cursor_col_);
+      std::fflush(stdout);
+      return;
+    }
+    lower_.flush();
+    std::fputs("\033[K", stdout);
+    std::fflush(stdout);
+  }
+
+  void screen_set_style(int style) override {
+    style_ = style;
+    if (window_ == 0) {
+      lower_.style(quendor::ansi_text_style(style_));
+    }
+  }
+
+  void screen_set_buffer_mode(bool on) override { lower_.set_buffered(on); }
+
+  void redraw_input(const std::string& partial) override {
+    editing_ = partial;
+    lower_.newline();
+    for (unsigned char c : partial) {
+      lower_.put(std::string(1, static_cast<char>(c)));
+    }
+    lower_.flush();
+    std::fflush(stdout);
+  }
+
+  int read_line_timed(std::string& out, int timeout_tenths) override {
+    if (timeout_tenths <= 0) {
+      return read_line(out) ? 1 : 0;
+    }
+    return read_raw_line(out, timeout_tenths * 100);
+  }
+
+  int read_key(std::uint16_t& zscii, int timeout_tenths) override {
+    RawInput raw;
+    raw.enter();
+    const bool forever = timeout_tenths <= 0;
+    const auto start = std::chrono::steady_clock::now();
+    const int budget_ms = timeout_tenths * 100;
+    for (;;) {
+      int remain = -1;
+      if (!forever) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+        remain = budget_ms - static_cast<int>(elapsed);
+        if (remain <= 0) {
+          return -1;
+        }
+      }
+      unsigned char buf[16];
+      const int n = wait_input(buf, static_cast<int>(sizeof(buf)), remain);
+      if (n == 0) {
+        return -1;
+      }
+      if (n < 0) {
+        // EOF or a read error. The core stops instead of treating this as a key.
+        return 0;
+      }
+      int used = 0;
+      zscii = quendor::zscii_from_key(buf, n, used);
+      if (zscii == 0 || used <= 0) {
+        continue;
+      }
+      return 1;
+    }
+  }
+
   void draw_status(const std::string& left, const std::string& right) override {
+    if (story_version_ >= 4) {
+      return;
+    }
     status_left_ = left;
     status_right_ = right;
     if (!screen_mode_) {
@@ -365,6 +627,195 @@ class StdioHost final : public quendor::HostPort {
       std::fprintf(stderr, "quendor: %s\n", message.c_str());
     }
   }
+
+ private:
+  void ensure_grid() {
+    const int cols = cols_ < 1 ? 1 : cols_;
+    const int rows = upper_lines_ < 0 ? 0 : upper_lines_;
+    const int old_cols = grid_cols_ < 1 ? cols : grid_cols_;
+    std::vector<Cell> next(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols));
+    const int copy_rows = rows;
+    const int copy_cols = cols;
+    if (!grid_.empty() && old_cols > 0) {
+      const int old_rows = static_cast<int>(grid_.size() / static_cast<std::size_t>(old_cols));
+      for (int row = 0; row < copy_rows && row < old_rows; ++row) {
+        for (int col = 0; col < copy_cols && col < old_cols; ++col) {
+          next[static_cast<std::size_t>(row * cols + col)] =
+              grid_[static_cast<std::size_t>(row * old_cols + col)];
+        }
+      }
+    }
+    grid_.swap(next);
+    grid_cols_ = cols;
+  }
+
+  void apply_scroll_region() {
+    if (!screen_mode_ || story_version_ < 4 || rows_ < 1) {
+      return;
+    }
+    if (upper_lines_ <= 0) {
+      std::fprintf(stdout, "\033[1;%dr\033[%d;1H", rows_, rows_);
+    } else if (upper_lines_ >= rows_) {
+      std::fprintf(stdout, "\033[r\033[1;1H");
+    } else {
+      std::fprintf(stdout, "\033[%d;%dr", upper_lines_ + 1, rows_);
+    }
+    std::fflush(stdout);
+  }
+
+  void paint_upper_char(std::uint16_t zscii) {
+    if (zscii == 13 || upper_lines_ <= 0) {
+      return;
+    }
+    const int cols = cols_ < 1 ? 1 : cols_;
+    if (cursor_row_ < 1 || cursor_row_ > upper_lines_ || cursor_col_ < 1 || cursor_col_ > cols) {
+      return;
+    }
+    const std::size_t idx =
+        static_cast<std::size_t>((cursor_row_ - 1) * cols + (cursor_col_ - 1));
+    if (idx >= grid_.size()) {
+      return;
+    }
+    std::string glyph = quendor::zscii_to_utf8(zscii);
+    if (glyph.empty()) {
+      glyph = " ";
+    }
+    grid_[idx].glyph = glyph;
+    grid_[idx].style = style_;
+    std::fprintf(stdout, "\0337\033[%d;%dH%s%s\033[0m\0338", cursor_row_, cursor_col_,
+                 quendor::ansi_text_style(style_), glyph.c_str());
+    std::fflush(stdout);
+  }
+
+  void paint_upper_all() {
+    if (!screen_mode_ || upper_lines_ <= 0) {
+      return;
+    }
+    const int cols = cols_ < 1 ? 1 : cols_;
+    for (int row = 1; row <= upper_lines_; ++row) {
+      for (int col = 1; col <= cols; ++col) {
+        const std::size_t idx = static_cast<std::size_t>((row - 1) * cols + (col - 1));
+        if (idx >= grid_.size()) {
+          continue;
+        }
+        const Cell& cell = grid_[idx];
+        std::fprintf(stdout, "\033[%d;%dH%s%s", row, col, quendor::ansi_text_style(cell.style),
+                     cell.glyph.c_str());
+      }
+    }
+    std::fputs("\033[0m", stdout);
+    if (window_ == 0) {
+      std::fprintf(stdout, "\033[%d;1H", rows_);
+    }
+    std::fflush(stdout);
+  }
+
+  // 1 = got bytes, 0 = timeout, -1 = error.
+  int wait_input(unsigned char* buf, int cap, int timeout_ms) {
+    if (cap <= 0) {
+      return -1;
+    }
+    for (;;) {
+      note_resize();
+      struct pollfd pfd;
+      std::memset(&pfd, 0, sizeof(pfd));
+      pfd.fd = STDIN_FILENO;
+      pfd.events = POLLIN;
+      const int rc = ::poll(&pfd, 1, timeout_ms);
+      if (rc < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return -1;
+      }
+      if (rc == 0) {
+        return 0;
+      }
+      const ssize_t n = ::read(STDIN_FILENO, buf, static_cast<std::size_t>(cap));
+      if (n < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return -1;
+      }
+      if (n == 0) {
+        return -1;
+      }
+      if (n == 1 && buf[0] == 27 && cap > 1) {
+        struct pollfd more;
+        std::memset(&more, 0, sizeof(more));
+        more.fd = STDIN_FILENO;
+        more.events = POLLIN;
+        if (::poll(&more, 1, 30) > 0) {
+          const ssize_t extra =
+              ::read(STDIN_FILENO, buf + 1, static_cast<std::size_t>(cap - 1));
+          if (extra > 0) {
+            return static_cast<int>(1 + extra);
+          }
+        }
+      }
+      return static_cast<int>(n);
+    }
+  }
+
+  int read_raw_line(std::string& out, int timeout_ms) {
+    RawInput raw;
+    raw.enter();
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+      int remain = timeout_ms;
+      if (timeout_ms >= 0) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+        remain = timeout_ms - static_cast<int>(elapsed);
+        if (remain < 0) {
+          remain = 0;
+        }
+      }
+      unsigned char buf[64];
+      const int n = wait_input(buf, static_cast<int>(sizeof(buf)), remain);
+      if (n == 0) {
+        out = editing_;
+        return -1;
+      }
+      if (n < 0) {
+        return 0;
+      }
+      int i = 0;
+      while (i < n) {
+        int used = 0;
+        const std::uint16_t z = quendor::zscii_from_key(buf + i, n - i, used);
+        if (used <= 0) {
+          break;
+        }
+        i += used;
+        if (z == 13) {
+          out = editing_;
+          editing_.clear();
+          lower_.newline();
+          lower_.flush();
+          lower_.reset_column();
+          std::fflush(stdout);
+          return 1;
+        }
+        if (z == 8) {
+          if (!editing_.empty()) {
+            editing_.pop_back();
+            std::fputs("\b \b", stdout);
+            std::fflush(stdout);
+          }
+          continue;
+        }
+        if (z >= 32 && z < 127) {
+          editing_.push_back(static_cast<char>(z));
+          lower_.put(std::string(1, static_cast<char>(z)));
+          lower_.flush();
+          std::fflush(stdout);
+        }
+      }
+    }
+  }
 };
 
 void usage(const char* argv0) {
@@ -429,6 +880,47 @@ int main(int argc, char** argv) {
   }
   if (have_rng_seed) {
     vm.seed_random(rng_seed);
+  }
+
+  host.story_version_ = static_cast<int>(vm.header().version);
+  if (static_cast<int>(vm.header().version) >= 4) {
+    host.query_size();
+    quendor::Vm::V4Header hdr = vm.v4_header();
+    int lines = host.rows_;
+    int width = host.cols_;
+    if (lines < 1) {
+      lines = 24;
+    }
+    if (lines > 254) {
+      lines = 254;
+    }
+    if (width < 1) {
+      width = 80;
+    }
+    if (width > 255) {
+      width = 255;
+    }
+    hdr.screen_height_lines = static_cast<quendor::Byte>(lines);
+    hdr.screen_width_chars = static_cast<quendor::Byte>(width);
+    hdr.bold = true;
+    hdr.italic = true;
+    hdr.fixed_pitch = true;
+    hdr.timed_input = true;
+    vm.set_v4_header(hdr);
+    host.on_resize = [&vm](int rows, int cols) {
+      auto next = vm.v4_header();
+      int hlines = rows < 1 ? 24 : rows;
+      int hcols = cols < 1 ? 80 : cols;
+      if (hlines > 254) {
+        hlines = 254;
+      }
+      if (hcols > 255) {
+        hcols = 255;
+      }
+      next.screen_height_lines = static_cast<quendor::Byte>(hlines);
+      next.screen_width_chars = static_cast<quendor::Byte>(hcols);
+      vm.set_v4_header(next);
+    };
   }
 
   const auto& h = vm.header();

@@ -41,6 +41,9 @@ class WordWrap {
     } else {
       last_visible_ = 0;
     }
+    if (!buffered_) {
+      flush();
+    }
   }
 
   // Style, colour, or fixed-pitch switch. Emitted in place and not counted.
@@ -61,6 +64,15 @@ class WordWrap {
     emit_pending();
     committed_ += flushed_cols_;
     flushed_cols_ = 0;
+  }
+
+  // buffer_mode. On holds a word so the line can break at a space.
+  // Off emits each character as it arrives and hard-wraps at the width.
+  void set_buffered(bool on) {
+    if (!on) {
+      flush();
+    }
+    buffered_ = on;
   }
 
   // The terminal moved to the next line (Enter). Forget this row's column.
@@ -245,6 +257,7 @@ class WordWrap {
   int flushed_cols_ = 0;
   int last_space_ = -1;
   int last_visible_ = 0;
+  bool buffered_ = true;
 };
 
 }  // namespace quendor
