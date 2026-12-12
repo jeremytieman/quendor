@@ -16,11 +16,13 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "quendor/font3.hpp"
 #include "quendor/host_port.hpp"
 #include "quendor/status.hpp"
 #include "quendor/text.hpp"
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
+#include "quendor/zscii.hpp"
 
 #include "keys.hpp"
 #include "word_wrap.hpp"
@@ -133,10 +135,15 @@ class StdioHost final : public quendor::HostPort {
   int cursor_row_ = 1;
   int cursor_col_ = 1;
   int style_ = 0;
+  int fg_ = 0;
+  int bg_ = 0;
+  int font_ = 1;
   std::string editing_;
   struct Cell {
     std::string glyph = " ";
     int style = 0;
+    int fg = 0;
+    int bg = 0;
   };
   std::vector<Cell> grid_;
   int grid_cols_ = 0;
@@ -278,7 +285,9 @@ class StdioHost final : public quendor::HostPort {
     if (zscii == 13) {
       lower_.newline();
     } else {
-      lower_.put(quendor::zscii_to_utf8(zscii));
+      const std::string glyph =
+          (font_ == 3) ? quendor::font3_utf8(zscii) : quendor::zscii_to_utf8(zscii);
+      lower_.put(glyph);
     }
     last_out_ = lower_.last_visible();
   }
@@ -397,8 +406,47 @@ class StdioHost final : public quendor::HostPort {
   void screen_set_style(int style) override {
     style_ = style;
     if (window_ == 0) {
-      lower_.style(quendor::ansi_text_style(style_));
+      lower_.flush();
+      lower_.style(quendor::ansi_sgr(style_, fg_, bg_));
     }
+  }
+
+  void screen_set_colour(int foreground, int background) override {
+    fg_ = foreground;
+    bg_ = background;
+    if (window_ == 0) {
+      lower_.flush();
+      lower_.style(quendor::ansi_sgr(style_, fg_, bg_));
+    }
+  }
+
+  void screen_set_font(int font) override { font_ = font < 1 ? 1 : font; }
+
+  void print_unicode(std::uint16_t code) override {
+    if (code < 32 || (code >= 0x7F && code < 0xA0)) {
+      return;
+    }
+    const std::string glyph = quendor::utf8_of(code);
+    if (story_version_ >= 4 && window_ == 1 && screen_mode_) {
+      paint_upper_glyph(glyph);
+      return;
+    }
+    lower_.put(glyph);
+    last_out_ = 0;
+  }
+
+  void begin_line(const std::string& existing) override { editing_ = existing; }
+
+  int read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
+                           const std::vector<std::uint16_t>& terminators) override {
+    terminator = 13;
+    if (!screen_mode_) {
+      if (timeout_tenths <= 0) {
+        return read_line(out) ? 1 : 0;
+      }
+      return read_raw_line(out, timeout_tenths * 100);
+    }
+    return edit_line(out, terminator, timeout_tenths * 100, terminators);
   }
 
   void screen_set_buffer_mode(bool on) override { lower_.set_buffered(on); }
@@ -663,6 +711,29 @@ class StdioHost final : public quendor::HostPort {
     std::fflush(stdout);
   }
 
+  void paint_upper_glyph(const std::string& glyph_in) {
+    if (upper_lines_ <= 0) {
+      return;
+    }
+    const int cols = cols_ < 1 ? 1 : cols_;
+    if (cursor_row_ < 1 || cursor_row_ > upper_lines_ || cursor_col_ < 1 || cursor_col_ > cols) {
+      return;
+    }
+    const std::size_t idx =
+        static_cast<std::size_t>((cursor_row_ - 1) * cols + (cursor_col_ - 1));
+    if (idx >= grid_.size()) {
+      return;
+    }
+    std::string glyph = glyph_in.empty() ? " " : glyph_in;
+    grid_[idx].glyph = glyph;
+    grid_[idx].style = style_;
+    grid_[idx].fg = fg_;
+    grid_[idx].bg = bg_;
+    std::fprintf(stdout, "\0337\033[%d;%dH%s%s\033[0m\0338", cursor_row_, cursor_col_,
+                 quendor::ansi_sgr(style_, fg_, bg_).c_str(), glyph.c_str());
+    std::fflush(stdout);
+  }
+
   void paint_upper_char(std::uint16_t zscii) {
     if (zscii == 13 || upper_lines_ <= 0) {
       return;
@@ -676,14 +747,16 @@ class StdioHost final : public quendor::HostPort {
     if (idx >= grid_.size()) {
       return;
     }
-    std::string glyph = quendor::zscii_to_utf8(zscii);
+    std::string glyph = (font_ == 3) ? quendor::font3_utf8(zscii) : quendor::zscii_to_utf8(zscii);
     if (glyph.empty()) {
       glyph = " ";
     }
     grid_[idx].glyph = glyph;
     grid_[idx].style = style_;
+    grid_[idx].fg = fg_;
+    grid_[idx].bg = bg_;
     std::fprintf(stdout, "\0337\033[%d;%dH%s%s\033[0m\0338", cursor_row_, cursor_col_,
-                 quendor::ansi_text_style(style_), glyph.c_str());
+                 quendor::ansi_sgr(style_, fg_, bg_).c_str(), glyph.c_str());
     std::fflush(stdout);
   }
 
@@ -699,8 +772,8 @@ class StdioHost final : public quendor::HostPort {
           continue;
         }
         const Cell& cell = grid_[idx];
-        std::fprintf(stdout, "\033[%d;%dH%s%s", row, col, quendor::ansi_text_style(cell.style),
-                     cell.glyph.c_str());
+        std::fprintf(stdout, "\033[%d;%dH%s%s", row, col,
+                     quendor::ansi_sgr(cell.style, cell.fg, cell.bg).c_str(), cell.glyph.c_str());
       }
     }
     std::fputs("\033[0m", stdout);
@@ -816,6 +889,89 @@ class StdioHost final : public quendor::HostPort {
       }
     }
   }
+
+  static bool line_terminator(std::uint16_t zscii, const std::vector<std::uint16_t>& terminators) {
+    if (zscii == 13) {
+      return true;
+    }
+    for (const std::uint16_t code : terminators) {
+      if (code == quendor::kZsciiTerminatorWildcard && quendor::zscii_is_input_only(zscii)) {
+        return true;
+      }
+      if (code == zscii) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int edit_line(std::string& out, std::uint16_t& terminator, int timeout_ms,
+                const std::vector<std::uint16_t>& terminators) {
+    RawInput raw;
+    raw.enter();
+    const bool forever = timeout_ms <= 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+      int remain = -1;
+      if (!forever) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+        remain = timeout_ms - static_cast<int>(elapsed);
+        if (remain <= 0) {
+          out = editing_;
+          return -1;
+        }
+      }
+      unsigned char buf[64];
+      const int n = wait_input(buf, static_cast<int>(sizeof(buf)), remain);
+      if (n == 0) {
+        out = editing_;
+        return -1;
+      }
+      if (n < 0) {
+        return 0;
+      }
+      int i = 0;
+      while (i < n) {
+        int used = 0;
+        const std::uint16_t z = quendor::zscii_from_key(buf + i, n - i, used);
+        if (used <= 0) {
+          break;
+        }
+        i += used;
+        if (z == 0) {
+          continue;
+        }
+        if (line_terminator(z, terminators)) {
+          terminator = z;
+          out = editing_;
+          if (z == 13) {
+            editing_.clear();
+            lower_.newline();
+            lower_.flush();
+            lower_.reset_column();
+            std::fflush(stdout);
+          }
+          return 1;
+        }
+        if (z == 8) {
+          if (!editing_.empty()) {
+            editing_.pop_back();
+            std::fputs("\b \b", stdout);
+            std::fflush(stdout);
+          }
+          continue;
+        }
+        if (z >= 32 && z < 127) {
+          editing_.push_back(static_cast<char>(z));
+          lower_.put(std::string(1, static_cast<char>(z)));
+          lower_.flush();
+          std::fflush(stdout);
+        }
+      }
+    }
+  }
 };
 
 void usage(const char* argv0) {
@@ -906,6 +1062,9 @@ int main(int argc, char** argv) {
     hdr.italic = true;
     hdr.fixed_pitch = true;
     hdr.timed_input = true;
+    if (static_cast<int>(vm.header().version) >= 5) {
+      hdr.colours = true;
+    }
     vm.set_v4_header(hdr);
     host.on_resize = [&vm](int rows, int cols) {
       auto next = vm.v4_header();
