@@ -16,6 +16,7 @@ constexpr std::uint16_t kSessionV1 = 1;
 constexpr std::uint16_t kSessionV2 = 2;
 constexpr std::uint16_t kSessionV3 = 3;
 constexpr std::uint16_t kSessionV4 = 4;
+constexpr std::uint16_t kSessionV5 = 5;
 
 class Wr {
  public:
@@ -129,7 +130,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
 
   Wr w;
   w.raw(kMagic, 4);
-  w.u16(kSessionV4);
+  w.u16(kSessionV5);
   w.blob(story_image_);
   w.u32(static_cast<std::uint32_t>(mem_.size()));
   w.raw(mem_.data(), mem_.size());
@@ -199,6 +200,16 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
   w.u8(v4_header_.undo ? 1 : 0);
   w.u8(v4_header_.default_background);
   w.u8(v4_header_.default_foreground);
+  w.u8(pending_store_ ? 1 : 0);
+  w.u8(pending_store_var_);
+  w.u8(static_cast<std::uint8_t>(screen_.colour_fg));
+  w.u8(static_cast<std::uint8_t>(screen_.colour_bg));
+  w.u8(static_cast<std::uint8_t>(screen_.font));
+  w.u8(static_cast<std::uint8_t>(screen_.upper_colour_fg));
+  w.u8(static_cast<std::uint8_t>(screen_.upper_colour_bg));
+  w.u8(static_cast<std::uint8_t>(screen_.upper_font));
+  w.u16(static_cast<std::uint16_t>(screen_.lower_cursor_row));
+  w.u16(static_cast<std::uint16_t>(screen_.lower_cursor_col));
   out.swap(w.out);
   return true;
 }
@@ -219,7 +230,7 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
   }
   const std::uint16_t session_ver = r.u16();
   if (session_ver != kSessionV1 && session_ver != kSessionV2 && session_ver != kSessionV3 &&
-      session_ver != kSessionV4) {
+      session_ver != kSessionV4 && session_ver != kSessionV5) {
     set_error(error_out, "unsupported session");
     return false;
   }
@@ -370,6 +381,35 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     }
     have_header = true;
   }
+  bool pending_store = false;
+  Byte pending_store_var = 0;
+  int colour_fg = 1;
+  int colour_bg = 1;
+  int font = 1;
+  int upper_fg = 1;
+  int upper_bg = 1;
+  int upper_font = 1;
+  int lower_row = 0;
+  int lower_col = 1;
+  bool have_v5_screen = false;
+  if (session_ver >= kSessionV5) {
+    const std::uint8_t store = r.u8();
+    pending_store_var = r.u8();
+    colour_fg = r.u8();
+    colour_bg = r.u8();
+    font = r.u8();
+    upper_fg = r.u8();
+    upper_bg = r.u8();
+    upper_font = r.u8();
+    lower_row = r.u16();
+    lower_col = r.u16();
+    if (!r.ok || store > 1) {
+      set_error(error_out, "bad v5 screen");
+      return false;
+    }
+    pending_store = store == 1;
+    have_v5_screen = true;
+  }
   if (static_base > mem.size()) {
     set_error(error_out, "static base past end of memory");
     return false;
@@ -414,6 +454,8 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
   pending_sread_ = pending == 1;
   pending_text_ = pending_text;
   pending_parse_ = pending_parse;
+  pending_store_ = pending_store;
+  pending_store_var_ = pending_store_var;
   score_cached_ = score_cached == 1;
   score_known_ = score_known == 1;
   score_max_ = static_cast<int>(score_max);
@@ -437,6 +479,16 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     screen_.buffer_mode = screen.buffer_mode;
     if (screen_.window == 0 && screen.cursor_row == screen.rows) {
       screen_.cursor_row = bottom;
+    }
+    if (have_v5_screen) {
+      screen_.colour_fg = colour_fg;
+      screen_.colour_bg = colour_bg;
+      screen_.font = font;
+      screen_.upper_colour_fg = upper_fg;
+      screen_.upper_colour_bg = upper_bg;
+      screen_.upper_font = upper_font;
+      screen_.lower_cursor_row = lower_row;
+      screen_.lower_cursor_col = lower_col;
     }
   }
   sync_screen_to_host();

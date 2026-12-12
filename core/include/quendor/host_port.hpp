@@ -56,6 +56,45 @@ class HostPort {
   /// on the input line. Default hosts that own the editor may ignore this.
   virtual void redraw_input(const std::string& partial) { (void)partial; }
 
+  /// Version 5 line input already contains `existing` characters. Do not
+  /// print them again; the game has. The player may delete back into them.
+  virtual void begin_line(const std::string& existing) { (void)existing; }
+
+  /// Line input that can end on newline or any code in `terminators`.
+  /// `terminator` is the ZSCII code that ended the line (13 for Enter).
+  /// Return values match `read_line_timed`: 1 finished, -1 timeout, 0 EOF
+  /// or "ask later". 255 in `terminators` means every input-only key.
+  virtual int read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
+                                   const std::vector<std::uint16_t>& terminators) {
+    (void)terminators;
+    terminator = 13;
+    if (timeout_tenths <= 0) {
+      return read_line(out) ? 1 : 0;
+    }
+    return read_line_timed(out, timeout_tenths);
+  }
+
+  /// Auxiliary file (extended save/restore with a table). `prompt` asks the
+  /// player to confirm `name` when true. Return false on cancel or I/O failure.
+  virtual bool save_auxiliary(const std::vector<std::uint8_t>& data, const std::string& name,
+                              bool prompt) {
+    (void)data;
+    (void)name;
+    (void)prompt;
+    return false;
+  }
+
+  /// Read up to `max_bytes` from an auxiliary file. Return the count, or -1
+  /// on failure. A count of 0 is an empty file, which the opcode reports as 0.
+  virtual int restore_auxiliary(std::vector<std::uint8_t>& out, std::size_t max_bytes,
+                                const std::string& name, bool prompt) {
+    (void)out;
+    (void)max_bytes;
+    (void)name;
+    (void)prompt;
+    return -1;
+  }
+
   /// V4 screen notifications. Defaults do nothing so a V3 host is unchanged.
   /// Coordinates are 1-based. `style` is the Z-machine bit set (1 reverse,
   /// 2 bold, 4 italic, 8 fixed). The upper window is fixed-pitch; the core
@@ -70,6 +109,21 @@ class HostPort {
   virtual void screen_erase_line() {}
   virtual void screen_set_style(int style) { (void)style; }
   virtual void screen_set_buffer_mode(bool on) { (void)on; }
+
+  /// Resolved colour numbers (2–15, or the header default). Version 5+.
+  virtual void screen_set_colour(int foreground, int background) {
+    (void)foreground;
+    (void)background;
+  }
+  /// Font 1 normal, 3 character graphics, 4 fixed. Version 5+.
+  virtual void screen_set_font(int font) { (void)font; }
+
+  /// A Unicode scalar that is not a ZSCII code the core already printed.
+  /// The default draws a question mark. One call is one screen column.
+  virtual void print_unicode(std::uint16_t code) {
+    (void)code;
+    print_char(static_cast<std::uint16_t>('?'));
+  }
 
   /// Transcript (output stream 2) - optional; default discards.
   virtual void transcript_char(std::uint16_t zscii) { (void)zscii; }
@@ -114,13 +168,26 @@ class StringHost final : public HostPort {
     Kind kind = Kind::Line;
     std::string text;
     std::uint16_t zscii = 0;
+    /// Line terminator. 0 means newline (13). A function key or arrow is kept.
+    std::uint16_t terminator = 0;
   };
   std::vector<InputStep> input_steps;
   std::size_t input_step_pos = 0;
   std::string editing;
 
   struct ScreenNote {
-    enum class Kind { Split, Window, Cursor, EraseWindow, EraseLine, Style, Buffer, Redraw };
+    enum class Kind {
+      Split,
+      Window,
+      Cursor,
+      EraseWindow,
+      EraseLine,
+      Style,
+      Buffer,
+      Redraw,
+      Colour,
+      Font
+    };
     Kind kind = Kind::Split;
     int a = 0;
     int b = 0;
@@ -131,6 +198,8 @@ class StringHost final : public HostPort {
   std::vector<std::uint8_t> save_slot;
   bool save_ok = true;
   bool restore_ok = true;
+  std::string primed_line;
+  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> aux_files;
   std::string diagnostics;
 
   void print_char(std::uint16_t zscii) override {
@@ -201,6 +270,95 @@ class StringHost final : public HostPort {
     note.kind = ScreenNote::Kind::Redraw;
     note.text = partial;
     screen_notes.push_back(note);
+  }
+
+  void begin_line(const std::string& existing) override {
+    editing = existing;
+    primed_line = existing;
+  }
+
+  int read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
+                           const std::vector<std::uint16_t>& terminators) override {
+    (void)terminators;
+    terminator = 13;
+    const bool scripted = input_step_pos < input_steps.size();
+    if (!scripted) {
+      if (timeout_tenths <= 0) {
+        return read_line(out) ? 1 : 0;
+      }
+      return 0;
+    }
+    const InputStep step = input_steps[input_step_pos++];
+    if (step.kind == InputStep::Kind::Timeout) {
+      editing += step.text;
+      out = editing;
+      return -1;
+    }
+    if (step.kind == InputStep::Kind::Line) {
+      out = editing + step.text;
+      if (step.terminator != 0) {
+        terminator = step.terminator;
+      }
+      editing.clear();
+      return 1;
+    }
+    return 0;
+  }
+
+  void screen_set_colour(int foreground, int background) override {
+    ScreenNote note;
+    note.kind = ScreenNote::Kind::Colour;
+    note.a = foreground;
+    note.b = background;
+    screen_notes.push_back(note);
+  }
+
+  void screen_set_font(int font) override {
+    ScreenNote note;
+    note.kind = ScreenNote::Kind::Font;
+    note.a = font;
+    screen_notes.push_back(note);
+  }
+
+  void print_unicode(std::uint16_t code) override {
+    if (code >= 32 && code < 127) {
+      buffer.push_back(static_cast<char>(code));
+    } else if (code != 0) {
+      buffer.push_back('?');
+    }
+  }
+
+  bool save_auxiliary(const std::vector<std::uint8_t>& data, const std::string& name,
+                      bool prompt) override {
+    (void)prompt;
+    if (!save_ok) {
+      return false;
+    }
+    for (auto& file : aux_files) {
+      if (file.first == name) {
+        file.second = data;
+        return true;
+      }
+    }
+    aux_files.push_back({name, data});
+    return true;
+  }
+
+  int restore_auxiliary(std::vector<std::uint8_t>& out, std::size_t max_bytes,
+                        const std::string& name, bool prompt) override {
+    (void)prompt;
+    if (!restore_ok) {
+      return -1;
+    }
+    for (const auto& file : aux_files) {
+      if (file.first != name) {
+        continue;
+      }
+      const std::size_t n = file.second.size() < max_bytes ? file.second.size() : max_bytes;
+      out.assign(file.second.begin(), file.second.begin() + static_cast<std::ptrdiff_t>(n));
+      return static_cast<int>(n);
+    }
+    return -1;
   }
 
   void screen_split(int upper_lines) override {
