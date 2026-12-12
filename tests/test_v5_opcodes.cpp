@@ -274,6 +274,7 @@ void test_aread_encode_and_tables() {
                     V4Operand{1, 2}, V4Operand{1, 1}});
   story.ext_op(12, {V4Operand{1, 'A'}}, 0x11);
   story.ext_op(12, {V4Operand{0, 0x0100}}, 0x12);
+  story.ext_op(12, {V4Operand{0, 0xD800}}, 0x16);
   story.ext_op(11, {V4Operand{1, 'Q'}});
   story.var_op(24, {V4Operand{0, 0x000F}}, 0x13);
   story.var_op(21, {V4Operand{1, 3}, V4Operand{1, 2}, V4Operand{1, 8}});
@@ -323,6 +324,7 @@ void test_aread_encode_and_tables() {
   expect(host.buffer.find("ABCD") != std::string::npos, "print_table prints both rows");
   expect(global_at(vm, 1) == 3, "check_unicode of A can print and input");
   expect(global_at(vm, 2) == 1, "check_unicode of U+0100 can print");
+  expect(global_at(vm, 6) == 0, "check_unicode rejects a surrogate");
   expect(host.buffer.find('Q') != std::string::npos, "print_unicode prints ASCII");
   expect(global_at(vm, 3) == static_cast<quendor::Word>(~0x000F), "not is bitwise");
   expect(global_at(vm, 4) == 1, "extended save of a table succeeds");
@@ -393,6 +395,111 @@ void test_v5_lower_newline() {
          "V5 newline in the lower window moves down from the top");
 }
 
+void test_undo_keeps_the_screen() {
+  auto story = v5_story();
+  story.at(0x0700);
+  story.var_op(10, {V4Operand{1, 3}});
+  story.form_2op(27, {V4Operand{1, 3}, V4Operand{1, 4}});
+  story.var_op(11, {V4Operand{1, 1}});
+  story.var_op(11, {V4Operand{1, 0}});
+  story.ext_op(4, {V4Operand{1, 3}}, 0x12);
+  story.ext_op(9, {}, 0x10);
+  const auto branch = emit_je_global(story, 0, 2);
+  store_global(story, 1, 99);
+  story.ext_op(10, {}, 0x11);
+  story.op0(10);
+  const auto restored = story.pc;
+  story.op0(10);
+  patch_branch(story, branch, restored);
+
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "undo screen load");
+  expect(run_quit(vm, "undo screen"), "undo screen quit");
+  expect(global_at(vm, 0) == 2, "undo screen save_undo returns 2");
+  expect(global_at(vm, 1) == 0, "undo screen rolls the global back");
+  expect(vm.screen().upper_lines == 3, "restore_undo keeps the upper split");
+  expect(vm.screen().colour_fg == 3 && vm.screen().colour_bg == 4,
+         "restore_undo keeps the colour pair");
+  expect(vm.screen().upper_colour_fg == 3 && vm.screen().upper_colour_bg == 4,
+         "both windows share the Version 5 colour pair");
+  expect(vm.screen().font == 3, "restore_undo keeps the font");
+  int erases = 0;
+  int defaults = 0;
+  int painted = 0;
+  for (const auto& note : host.screen_notes) {
+    if (note.kind == quendor::StringHost::ScreenNote::Kind::EraseWindow && note.a == -1) {
+      ++erases;
+    }
+    if (note.kind == quendor::StringHost::ScreenNote::Kind::Colour && note.a == 9 && note.b == 2) {
+      ++defaults;
+    }
+    if (note.kind == quendor::StringHost::ScreenNote::Kind::Colour && note.a == 3 && note.b == 4) {
+      ++painted;
+    }
+  }
+  expect(erases == 1, "restore_undo does not erase the screen");
+  expect(defaults == 1, "set_window does not fall back to the default colours");
+  expect(painted >= 2, "set_window repeats the current colour pair");
+}
+
+void test_terminator_must_be_listed() {
+  auto story = v5_story();
+  story.image[V4Story::kText] = 20;
+  story.at(0x0700);
+  story.var_op(4, {V4Operand{0, V4Story::kText}, V4Operand{1, 0}}, 0x10);
+  story.op0(10);
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load(story.finish(), &err), "empty terminator table load");
+  expect(vm.run(100) == quendor::RunState::NeedInput, "aread waits when the host has no line");
+  expect(!vm.provide_input_terminated("look", 129), "an unlisted arrow does not end the line");
+  expect(vm.state() == quendor::RunState::NeedInput, "the read stays pending");
+  expect(vm.memory().read8(V4Story::kText + 1) == 0, "a rejected terminator leaves the buffer");
+  expect(vm.provide_input_terminated("look", 10), "newline ends the line");
+  expect(run_quit(vm, "empty terminator table"), "newline then quits");
+  expect(global_at(vm, 0) == 13, "a host newline of 10 is stored as 13");
+  expect(vm.memory().read8(V4Story::kText + 1) == 4, "the accepted line is stored");
+
+  auto listed = v5_story();
+  listed.image[0x2E] = 0x0A;
+  listed.image[0x2F] = 0x00;
+  listed.image[0x0A00] = 129;
+  listed.image[0x0A01] = 0;
+  listed.image[V4Story::kText] = 20;
+  listed.at(0x0700);
+  listed.var_op(4, {V4Operand{0, V4Story::kText}, V4Operand{1, 0}}, 0x10);
+  listed.op0(10);
+  quendor::StringHost listed_host;
+  quendor::Vm listed_vm(listed_host);
+  expect(listed_vm.load(listed.finish(), &err), "listed terminator load");
+  expect(listed_vm.run(100) == quendor::RunState::NeedInput, "listed table waits");
+  expect(!listed_vm.provide_input_terminated("n", 130), "a code missing from the table is rejected");
+  expect(listed_vm.provide_input_terminated("n", 129), "a listed arrow ends the line");
+  expect(run_quit(listed_vm, "listed terminator"), "listed arrow then quits");
+  expect(global_at(listed_vm, 0) == 129, "the listed arrow is stored");
+
+  auto wild = v5_story();
+  wild.image[0x2E] = 0x0A;
+  wild.image[0x2F] = 0x00;
+  wild.image[0x0A00] = 255;
+  wild.image[0x0A01] = 0;
+  wild.image[V4Story::kText] = 20;
+  wild.at(0x0700);
+  wild.var_op(4, {V4Operand{0, V4Story::kText}, V4Operand{1, 0}}, 0x10);
+  wild.op0(10);
+  quendor::StringHost wild_host;
+  quendor::Vm wild_vm(wild_host);
+  expect(wild_vm.load(wild.finish(), &err), "wildcard terminator load");
+  expect(wild_vm.run(100) == quendor::RunState::NeedInput, "wildcard table waits");
+  expect(!wild_vm.provide_input_terminated("n", 155), "255 does not cover extra characters");
+  expect(wild_vm.provide_input_terminated("n", 133), "255 covers a function key");
+  expect(run_quit(wild_vm, "wildcard terminator"), "function key then quits");
+  expect(global_at(wild_vm, 0) == 133, "the function key is stored");
+}
+
 void test_restart_drops_undo() {
   auto story = v5_story();
   story.at(0x0700);
@@ -425,6 +532,8 @@ int run_v5_opcode_tests() {
   test_aread_encode_and_tables();
   test_copy_overlap_and_cursor();
   test_v5_lower_newline();
+  test_undo_keeps_the_screen();
+  test_terminator_must_be_listed();
   test_restart_drops_undo();
   test_v5_session_keeps_colour();
   return g_fail;

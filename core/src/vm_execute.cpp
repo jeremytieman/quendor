@@ -543,11 +543,12 @@ void Vm::execute_extended(const Instruction& insn, const Word* ops, int nops) {
       return;
     case 12: {
       Word bits = 0;
+      const bool surrogate = a >= 0xD800 && a <= 0xDFFF;
       const bool control = a < 32 || (a >= 0x7F && a < 0xA0);
-      if (!control) {
+      if (!control && !surrogate) {
         bits = static_cast<Word>(bits | 1);
       }
-      if (zscii_for_unicode(mem_, header_, a) != 0) {
+      if (!surrogate && zscii_for_unicode(mem_, header_, a) != 0) {
         bits = static_cast<Word>(bits | 2);
       }
       store(bits);

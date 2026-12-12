@@ -112,7 +112,8 @@ class Vm {
     int cursor_col = 1;
     int style = 0;
     bool buffer_mode = true;
-    /// Colour numbers. 1 means the header default. Index 0 is the lower window.
+    /// Colour numbers. 1 means the header default. Version 5 keeps one pair,
+    /// copied into both windows. Version 6 would keep a pair per window.
     int colour_fg = 1;
     int colour_bg = 1;
     int font = 1;

@@ -292,7 +292,16 @@ bool Vm::provide_input_terminated(const std::string& line, Word terminator) {
   if (!pending_sread_) {
     return false;
   }
-  complete_line(pending_text_, pending_parse_, line, terminator);
+  // A host may deliver the line later. Accept only newline or a code from
+  // the story's terminating-characters table (Standards §15 read).
+  Word term = terminator;
+  if (term == 10) {
+    term = kZsciiNewline;
+  }
+  if (!is_input_terminator(mem_, term)) {
+    return false;
+  }
+  complete_line(pending_text_, pending_parse_, line, term);
   pending_sread_ = false;
   if (state_ == RunState::NeedInput) {
     state_ = RunState::Running;
@@ -1788,20 +1797,15 @@ void Vm::do_set_colour(Word foreground, Word background) {
   };
   const int fg = accept(foreground);
   const int bg = accept(background);
-  const bool upper = screen_.window == 1;
+  // Standards §8.3: Version 5 has one current colour pair. Each window keeps
+  // its own pair only in Version 6, which this build does not run.
   if (fg != 0) {
-    if (upper) {
-      screen_.upper_colour_fg = fg;
-    } else {
-      screen_.colour_fg = fg;
-    }
+    screen_.colour_fg = fg;
+    screen_.upper_colour_fg = fg;
   }
   if (bg != 0) {
-    if (upper) {
-      screen_.upper_colour_bg = bg;
-    } else {
-      screen_.colour_bg = bg;
-    }
+    screen_.colour_bg = bg;
+    screen_.upper_colour_bg = bg;
   }
   apply_window_colour();
 }
@@ -1958,6 +1962,9 @@ void Vm::do_save_undo(const Instruction& insn) {
     do_store(insn.store_var, static_cast<Word>(-1));
     return;
   }
+  if (!interrupts_.empty()) {
+    host_.diagnostic("save_undo during a timed input routine");
+  }
   try {
     UndoSlot slot;
     const Address dyn = header_.static_memory;
@@ -2011,7 +2018,8 @@ void Vm::do_restore_undo(const Instruction& insn) {
   header_ = parse_header(mem_);
   objects_.reset(&mem_, &header_);
   apply_rst_header_fields();
-  reset_screen();
+  // The screen is still live. Standards §15 restore_undo does not redraw it,
+  // unlike Quetzal restore, whose save has no screen.
   do_store(slot.store_var, 2);
 }
 
