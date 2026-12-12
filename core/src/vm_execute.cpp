@@ -2,6 +2,7 @@
 #include "quendor/text.hpp"
 
 #include <stdexcept>
+#include <string>
 
 namespace quendor {
 
@@ -430,7 +431,26 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
     }
   }
 
+  if (insn.count == OpCount::EXT) {
+    execute_extended(insn, ops, nops);
+    return;
+  }
+
   fail("unimplemented instruction form");
+}
+
+void Vm::execute_extended(const Instruction& insn, const Word* ops, int nops) {
+  (void)ops;
+  (void)nops;
+  // EXT:29 and above are ignored (Standards §14.2.1). buffer_screen stores,
+  // so a story that emits it still gets a result and stays aligned.
+  if (insn.opcode >= 29) {
+    if (insn.has_store) {
+      do_store(insn.store_var, 0);
+    }
+    return;
+  }
+  fail("unimplemented extended opcode " + std::to_string(insn.opcode));
 }
 
 }  // namespace quendor

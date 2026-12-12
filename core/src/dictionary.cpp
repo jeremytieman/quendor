@@ -1,6 +1,8 @@
 #include "quendor/dictionary.hpp"
+#include "quendor/text.hpp"
 
 #include <cctype>
+#include <vector>
 
 namespace quendor {
 
@@ -22,40 +24,72 @@ DictionaryHeader read_dictionary_header(const Memory& mem, Address dict_addr) {
 }
 
 std::array<Word, 3> encode_dictionary_word(const std::string& ascii, ZVersion ver, int* words_out) {
+  StoryHeader hdr;
+  hdr.version = ver;
+  Memory empty;
+  return encode_dictionary_word(empty, hdr, ascii, words_out);
+}
+
+std::array<Word, 3> encode_dictionary_word(const Memory& mem, const StoryHeader& hdr,
+                                           const std::string& ascii, int* words_out) {
+  const ZVersion ver = hdr.version;
   const int max_z = (static_cast<int>(ver) >= 4) ? 9 : 6;
   const int nwords = max_z / 3;
 
+  auto find_slot = [&](Word zscii, int& alphabet, int& slot) {
+    const int order[3] = {0, 2, 1};
+    for (int alphabet_i : order) {
+      const int begin = (alphabet_i == 2) ? 2 : 0;
+      for (int s = begin; s < 26; ++s) {
+        if (alphabet_slot(&mem, &hdr, alphabet_i, s) == zscii) {
+          alphabet = alphabet_i;
+          slot = s;
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   std::vector<int> zchars;
-  auto push_char = [&](char ch) {
-    const unsigned char u = static_cast<unsigned char>(ch);
-    if (u == ' ') {
+  auto push_char = [&](unsigned char u) {
+    const Word raw = u;
+    if (raw == 32) {
       zchars.push_back(0);
       return;
     }
-    if (u >= 'A' && u <= 'Z') {
-      const char lower = static_cast<char>(u - 'A' + 'a');
-      zchars.push_back(6 + (lower - 'a'));
-      return;
-    }
-    if (u >= 'a' && u <= 'z') {
-      zchars.push_back(6 + (u - 'a'));
-      return;
-    }
-    static const char* a2 = "0123456789.,!?_#'\"/\\-:()";
-    for (int i = 0; a2[i]; ++i) {
-      if (static_cast<unsigned char>(a2[i]) == u) {
-        zchars.push_back(5);
-        zchars.push_back(8 + i);
-        return;
+    Word use = raw;
+    if (raw >= 'A' && raw <= 'Z') {
+      const Word lower = static_cast<Word>(raw - 'A' + 'a');
+      int alphabet = 0;
+      int slot = 0;
+      if (find_slot(lower, alphabet, slot) && alphabet != 1) {
+        use = lower;
       }
     }
-    zchars.push_back(5);
-    zchars.push_back(6);
-    zchars.push_back((u >> 5) & 0x1F);
-    zchars.push_back(u & 0x1F);
+    if (use == 13 && static_cast<int>(ver) >= 2) {
+      zchars.push_back(5);
+      zchars.push_back(7);
+      return;
+    }
+    int alphabet = 0;
+    int slot = 0;
+    if (!find_slot(use, alphabet, slot)) {
+      zchars.push_back(5);
+      zchars.push_back(6);
+      zchars.push_back((use >> 5) & 0x1F);
+      zchars.push_back(use & 0x1F);
+      return;
+    }
+    if (alphabet == 1) {
+      zchars.push_back(4);
+    } else if (alphabet == 2) {
+      zchars.push_back(5);
+    }
+    zchars.push_back(6 + slot);
   };
 
-  for (char ch : ascii) {
+  for (unsigned char ch : ascii) {
     push_char(ch);
     if (static_cast<int>(zchars.size()) >= max_z) {
       break;

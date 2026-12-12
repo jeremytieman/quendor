@@ -11,6 +11,7 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 | [`0005-android-script-noop.md`](0005-android-script-noop.md) | Android text MVP does not write script or transcript files | Accepted |
 | [`0006-v4-interpreter-header.md`](0006-v4-interpreter-header.md) | V4 interpreter number, screen size, and capability bits | Accepted |
 | [`0007-v4-sound-noop.md`](0007-v4-sound-noop.md) | V4 `sound_effect` is accepted and ignored | Accepted |
+| [`0008-v5-screen-units-and-colours.md`](0008-v5-screen-units-and-colours.md) | V5 screen units, default colours, and capability bits | Accepted |
 
 ## Template
 

@@ -109,7 +109,7 @@ std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hd
       tok.length = 1;
       const std::string word(1, static_cast<char>(ch));
       int nw = 0;
-      const auto enc = encode_dictionary_word(word, hdr.version, &nw);
+      const auto enc = encode_dictionary_word(mem, hdr, word, &nw);
       tok.dict_addr = dictionary_lookup(mem, dict, enc, nw);
       out.push_back(tok);
       ++i;
@@ -128,7 +128,7 @@ std::vector<ParseToken> lexical_analyse(const Memory& mem, const StoryHeader& hd
     tok.length = static_cast<Byte>(i - start);
     const std::string word = text.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(tok.length));
     int nw = 0;
-    const auto enc = encode_dictionary_word(word, hdr.version, &nw);
+    const auto enc = encode_dictionary_word(mem, hdr, word, &nw);
     tok.dict_addr = dictionary_lookup(mem, dict, enc, nw);
     out.push_back(tok);
   }

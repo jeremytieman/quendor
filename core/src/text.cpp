@@ -9,31 +9,40 @@ constexpr const char* kA0 = "abcdefghijklmnopqrstuvwxyz";
 constexpr const char* kA1 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 constexpr const char* kA2 = "\0\n0123456789.,!?_#'\"/\\-:()";  // Z-chars 6..31 -> indices 0..25
 
-Word zscii_from_alpha(int alphabet, int zchar_index, ZVersion ver) {
-  const int i = zchar_index - 6;
-  if (i < 0 || i > 25) {
+}  // namespace
+
+Word alphabet_slot(const Memory* mem, const StoryHeader* hdr, int alphabet, int index) {
+  if (index < 0 || index > 25 || alphabet < 0 || alphabet > 2) {
     return '?';
   }
+  const ZVersion ver = hdr != nullptr ? hdr->version : ZVersion::V3;
+  if (alphabet == 2 && ver != ZVersion::V1) {
+    if (index == 0) {
+      return 0;
+    }
+    if (index == 1) {
+      return 13;
+    }
+  }
+  if (hdr != nullptr && mem != nullptr && static_cast<int>(ver) >= 5 && hdr->alphabet_table != 0) {
+    const Address addr =
+        hdr->alphabet_table + static_cast<Address>(alphabet) * 26u + static_cast<Address>(index);
+    if (addr < mem->size()) {
+      return mem->read8(addr);
+    }
+  }
   if (alphabet == 0) {
-    return static_cast<Word>(static_cast<unsigned char>(kA0[i]));
+    return static_cast<Word>(static_cast<unsigned char>(kA0[index]));
   }
   if (alphabet == 1) {
-    return static_cast<Word>(static_cast<unsigned char>(kA1[i]));
+    return static_cast<Word>(static_cast<unsigned char>(kA1[index]));
   }
   if (ver == ZVersion::V1) {
     static const char* v1a2 = " 0123456789.,!?_#'\"/\\<-:()";
-    return static_cast<Word>(static_cast<unsigned char>(v1a2[i]));
+    return static_cast<Word>(static_cast<unsigned char>(v1a2[index]));
   }
-  if (i == 0) {
-    return 0;  // escape - caller handles
-  }
-  if (i == 1) {
-    return 13;  // newline
-  }
-  return static_cast<Word>(static_cast<unsigned char>(kA2[i]));
+  return static_cast<Word>(static_cast<unsigned char>(kA2[index]));
 }
-
-}  // namespace
 
 Address decode_ztext(const Memory& mem, const StoryHeader& hdr, Address addr,
                      const CharSink& out) {
@@ -162,7 +171,7 @@ Address decode_ztext(const Memory& mem, const StoryHeader& hdr, Address addr,
         continue;
       }
 
-      emit(zscii_from_alpha(alpha, z, ver));
+      emit(alphabet_slot(&mem, &hdr, alpha, z - 6));
     }
   }
 

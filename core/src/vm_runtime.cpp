@@ -3,6 +3,7 @@
 #include "quendor/quetzal.hpp"
 #include "quendor/status.hpp"
 #include "quendor/text.hpp"
+#include "quendor/version.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -54,6 +55,15 @@ bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
     last_error_ = r.error;
     return false;
   }
+  if (!story_version_accepted(static_cast<int>(r.header.version))) {
+    story_image_.clear();
+    mem_.clear();
+    last_error_ = "story version not supported";
+    if (error_out) {
+      *error_out = last_error_;
+    }
+    return false;
+  }
   header_ = r.header;
   objects_.reset(&mem_, &header_);
   reset();
@@ -68,6 +78,14 @@ bool Vm::load_file(const std::string& path, std::string* error_out) {
       *error_out = r.error;
     }
     last_error_ = r.error;
+    return false;
+  }
+  if (!story_version_accepted(static_cast<int>(r.header.version))) {
+    mem_.clear();
+    last_error_ = "story version not supported";
+    if (error_out) {
+      *error_out = last_error_;
+    }
     return false;
   }
   header_ = r.header;
@@ -107,7 +125,7 @@ void Vm::apply_v4_header() {
   mem_.write8(0x20, v4_header_.screen_height_lines);
   mem_.write8(0x21, v4_header_.screen_width_chars);
   // Flags 1 in V4+ is entirely interpreter capabilities (spec §7.2.2).
-  // Bits we do not implement stay clear: colour, pictures, sound, and bit 6.
+  // Pictures (bit 1), sound (bit 5), and bit 6 stay clear. Colour is V5-only.
   Byte flags = 0;
   if (v4_header_.bold) {
     flags = static_cast<Byte>(flags | 0x04);
@@ -121,7 +139,36 @@ void Vm::apply_v4_header() {
   if (v4_header_.timed_input) {
     flags = static_cast<Byte>(flags | 0x80);
   }
+  if (ver >= 5 && v4_header_.colours) {
+    flags = static_cast<Byte>(flags | 0x01);
+  }
+  // Pictures (bit 1) and sound (bit 5) stay clear. Sound is decision 0007.
   mem_.write8(0x01, flags);
+
+  if (ver < 5 || mem_.size() < 0x2E) {
+    return;
+  }
+  const int rows = v4_header_.screen_height_lines == 0 ? 24 : v4_header_.screen_height_lines;
+  const int cols = v4_header_.screen_width_chars == 0 ? 80 : v4_header_.screen_width_chars;
+  // One unit is one character. The font of '0' is a single cell.
+  mem_.write16(0x22, static_cast<Word>(cols));
+  mem_.write16(0x24, static_cast<Word>(rows));
+  mem_.write8(0x26, 1);
+  mem_.write8(0x27, 1);
+  // $2C background, $2D foreground (Standards §11 / spec §7.2).
+  mem_.write8(0x2C, v4_header_.default_background);
+  mem_.write8(0x2D, v4_header_.default_foreground);
+
+  Word f2 = mem_.read16(0x10);
+  // Pictures, mouse, sound, and menus are not provided.
+  f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x01A8));
+  if (!v4_header_.undo) {
+    f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x0010));
+  }
+  if (!v4_header_.colours) {
+    f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x0040));
+  }
+  mem_.write16(0x10, f2);
 }
 
 bool Vm::fixed_pitch() const {
