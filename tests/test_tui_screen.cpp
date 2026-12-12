@@ -3,6 +3,8 @@
 #include "keys.hpp"
 #include "word_wrap.hpp"
 
+#include "quendor/font3.hpp"
+
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -394,6 +396,23 @@ int run_tui_screen_tests() {
     expect(std::string(quendor::ansi_text_style(0)) == "\033[0m", "roman style resets");
     expect(std::string(quendor::ansi_text_style(2)) == "\033[0;1m", "bold style");
     expect(std::string(quendor::ansi_text_style(1 | 4)) == "\033[0;3;7m", "italic reverse combines");
+    const unsigned char f1_ss3[] = {27, 'O', 'P'};
+    expect(quendor::zscii_from_key(f1_ss3, 3, used) == 133 && used == 3, "SS3 F1 is ZSCII 133");
+    const unsigned char f5[] = {27, '[', '1', '5', '~'};
+    expect(quendor::zscii_from_key(f5, 5, used) == 137 && used == 5, "CSI F5 is ZSCII 137");
+    const unsigned char f12[] = {27, '[', '2', '4', '~'};
+    expect(quendor::zscii_from_key(f12, 5, used) == 144 && used == 5, "CSI F12 is ZSCII 144");
+    const unsigned char bare[] = {27};
+    expect(quendor::zscii_from_key(bare, 1, used) == 27 && used == 1, "bare ESC stays ZSCII 27");
+    const unsigned char unknown[] = {27, '[', 'Z'};
+    expect(quendor::zscii_from_key(unknown, 3, used) == 0 && used == 3, "unknown CSI is consumed");
+    expect(quendor::ansi_sgr(0, 0, 0) == "\033[0m", "no colour leaves the style reset");
+    expect(quendor::ansi_sgr(2, 9, 2) == "\033[0;1;37;40m", "bold white on black");
+    expect(quendor::font3_code(32) == 0x20, "font 3 space stays a space");
+    expect(quendor::font3_code(33) == 0x2190, "font 3 exclamation is a left arrow");
+    expect(quendor::font3_code(38) == 0x2500, "font 3 ampersand is a horizontal line");
+    expect(quendor::font3_code(54) == 0x2588, "font 3 six is a full block");
+    expect(quendor::font3_utf8(33) == quendor::utf8_of(0x2190), "font 3 arrow is one UTF-8 character");
   }
 
 #ifdef QUENDOR_TUI_PATH
