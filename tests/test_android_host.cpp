@@ -190,8 +190,9 @@ void test_v4_upper_window_and_key() {
   expect(host.read_key(key, 5) == 1 && key == 65, "android read_key uses the callback");
   std::string line;
   expect(host.read_line_timed(line, 0) == 0, "untimed android read still defers to the IME");
-  host.line_fn = [](std::string& out, int) {
+  host.line_fn = [](std::string& out, std::uint16_t& terminator, int) {
     out = "look";
+    terminator = 13;
     return 1;
   };
   expect(host.read_line_timed(line, 10) == 1 && line == "look", "timed android line uses the callback");
@@ -298,6 +299,27 @@ void test_v5_font3_and_colour() {
   expect(!styles.empty() && ((styles[0] >> 16) & 0xFF) == 9, "lower run keeps the foreground colour");
 }
 
+void test_v5_terminator_list_expands_wildcard() {
+  quendor::AndroidHost host;
+  std::string line;
+  std::uint16_t terminator = 0;
+  const std::vector<std::uint16_t> table = {255, 32};
+  expect(host.read_line_terminated(line, terminator, 0, table) == 0, "untimed read still waits");
+  const auto codes = host.terminators();
+  auto has = [&](int code) {
+    for (const int item : codes) {
+      if (item == code) {
+        return true;
+      }
+    }
+    return false;
+  };
+  expect(has(129) && has(132) && has(133) && has(144) && has(145) && has(154),
+         "255 expands to cursor, function, and keypad codes");
+  expect(has(252) && has(254) && has(32), "255 expands to mouse codes and keeps a listed character");
+  expect(!has(255) && !has(155), "the wildcard itself and extra characters are not keys");
+}
+
 int run_android_host_tests() {
   test_utf16_emoji_is_utf8();
   test_host_buffer();
@@ -308,5 +330,6 @@ int run_android_host_tests() {
   test_v4_session_resumes_upper_window();
   test_v4_quetzal_callback();
   test_v5_font3_and_colour();
+  test_v5_terminator_list_expands_wildcard();
   return g_fail;
 }

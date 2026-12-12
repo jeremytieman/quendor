@@ -5,6 +5,7 @@
 // caller can collect a line on the UI thread and pass it to Vm::provide_input.
 
 #include "quendor/host_port.hpp"
+#include "quendor/zscii.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -25,7 +26,8 @@ class AndroidHost final : public HostPort {
   /// Timed single-key input. Return 1 and set `zscii`, -1 on timeout, 0 if cancelled.
   using KeyFn = std::function<int(std::uint16_t& zscii, int timeout_tenths)>;
   /// Timed line input. Return 1 and fill `out`, -1 on timeout, 0 if cancelled.
-  using LineFn = std::function<int(std::string& out, int timeout_tenths)>;
+  /// `terminator` is the ZSCII code that ended the line (13 when the player pressed Enter).
+  using LineFn = std::function<int(std::string& out, std::uint16_t& terminator, int timeout_tenths)>;
   KeyFn key_fn;
   LineFn line_fn;
 
@@ -55,6 +57,9 @@ class AndroidHost final : public HostPort {
   void diagnostic(const std::string& message) override;
 
   [[nodiscard]] std::string take_prefill();
+  /// Terminating characters for the read in progress. A 255 in the story table
+  /// is expanded to ZSCII 129–154 and 252–254.
+  [[nodiscard]] std::vector<int> terminators() const;
   [[nodiscard]] std::string take_text();
   /// Parallel to the text just returned by take_text: style, byte length, style, byte length...
   [[nodiscard]] std::vector<int> take_style_table();
@@ -102,6 +107,7 @@ class AndroidHost final : public HostPort {
   int bg_ = 0;
   int font_ = 1;
   std::string primed_;
+  std::vector<int> line_terminators_;
   bool lower_clear_ = false;
   std::vector<Cell> grid_;
 };

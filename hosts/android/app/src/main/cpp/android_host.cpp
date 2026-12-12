@@ -1,6 +1,7 @@
 #include "android_host.hpp"
 
 #include "quendor/font3.hpp"
+#include "quendor/unicode.hpp"
 #include "quendor/zscii_utf8.hpp"
 
 namespace quendor {
@@ -120,7 +121,8 @@ int AndroidHost::read_line_timed(std::string& out, int timeout_tenths) {
   if (!line_fn) {
     return 0;
   }
-  return line_fn(out, timeout_tenths);
+  std::uint16_t ignored = kZsciiNewline;
+  return line_fn(out, ignored, timeout_tenths);
 }
 
 int AndroidHost::read_key(std::uint16_t& zscii, int timeout_tenths) {
@@ -253,13 +255,31 @@ std::string AndroidHost::take_prefill() {
 
 int AndroidHost::read_line_terminated(std::string& out, std::uint16_t& terminator, int timeout_tenths,
                                       const std::vector<std::uint16_t>& terminators) {
-  (void)terminators;
-  terminator = 13;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<Byte> raw;
+    raw.reserve(terminators.size());
+    for (const std::uint16_t code : terminators) {
+      if (code != 0 && code <= 255) {
+        raw.push_back(static_cast<Byte>(code));
+      }
+    }
+    line_terminators_ = expanded_terminator_codes(raw);
+  }
+  terminator = kZsciiNewline;
   if (timeout_tenths <= 0) {
     out.clear();
     return 0;
   }
-  return read_line_timed(out, timeout_tenths);
+  if (!line_fn) {
+    return 0;
+  }
+  return line_fn(out, terminator, timeout_tenths);
+}
+
+std::vector<int> AndroidHost::terminators() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return line_terminators_;
 }
 
 int AndroidHost::packed_style() const {

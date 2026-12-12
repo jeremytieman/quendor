@@ -47,6 +47,12 @@ object StorySpans {
 
     fun background(style: Int): Int = (style ushr 24) and 0xFF
 
+    /** Header default white. A span would only repaint the existing theme. */
+    fun paintsForeground(colour: Int): Boolean = argb(colour) != 0 && colour != 9
+
+    /** Header default black. A span would only repaint the existing theme. */
+    fun paintsBackground(colour: Int): Boolean = argb(colour) != 0 && colour != 2
+
     /** Z-machine colours 2–9 as opaque ARGB, or 0 when the code is not a standard colour. */
     fun argb(colour: Int): Int = when (colour) {
         2 -> 0xFF1A1814.toInt()

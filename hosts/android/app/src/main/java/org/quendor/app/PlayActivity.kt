@@ -28,6 +28,7 @@ import org.quendor.app.databinding.ActivityPlayBinding
 
 class PlayActivity : AppCompatActivity() {
     private val model: PlayViewModel by viewModels()
+    private val navButtons = ArrayList<Pair<Button, Int>>()
     private lateinit var binding: ActivityPlayBinding
     private var appliedSeq = -1L
     private var dialog: AlertDialog? = null
@@ -153,6 +154,7 @@ class PlayActivity : AppCompatActivity() {
             updateNavVisibility()
         }
         model.inputEnabled.observe(this) { updateNavVisibility() }
+        model.lineTerminators.observe(this) { updateNavVisibility() }
         model.prefillText.observe(this) { text ->
             if (!text.isNullOrEmpty() && binding.command.text.isNullOrEmpty()) {
                 binding.command.setText(text)
@@ -443,7 +445,8 @@ class PlayActivity : AppCompatActivity() {
         }
         if (event.action == KeyEvent.ACTION_DOWN && (model.storyVersion.value ?: 0) >= 5) {
             val zscii = ZsciiKeys.from(event.keyCode, event.unicodeChar)
-            if (ZsciiKeys.isNavigation(zscii) &&
+            val listed = ZsciiKeys.isListedTerminator(zscii, model.lineTerminators.value.orEmpty())
+            if (ZsciiKeys.isNavigation(zscii) && listed &&
                 (model.inputEnabled.value == true || model.hasLineWait())
             ) {
                 sendTerminator(zscii)
@@ -464,14 +467,25 @@ class PlayActivity : AppCompatActivity() {
             val button = Button(this)
             button.text = label
             button.isAllCaps = false
+            button.visibility = View.GONE
             button.setOnClickListener { sendTerminator(code) }
+            navButtons.add(button to code)
             binding.navKeys.addView(button)
         }
+        updateNavVisibility()
     }
 
     private fun updateNavVisibility() {
-        val show = (model.storyVersion.value ?: 0) >= 5 && model.inputEnabled.value == true
-        binding.navScroll.visibility = if (show) View.VISIBLE else View.GONE
+        val version = model.storyVersion.value ?: 0
+        val waiting = model.inputEnabled.value == true || model.hasLineWait()
+        val terms = model.lineTerminators.value.orEmpty()
+        var any = false
+        for ((button, code) in navButtons) {
+            val show = version >= 5 && waiting && terms.contains(code)
+            button.visibility = if (show) View.VISIBLE else View.GONE
+            any = any || show
+        }
+        binding.navScroll.visibility = if (any) View.VISIBLE else View.GONE
     }
 
     private fun sendTerminator(zscii: Int) {
@@ -541,13 +555,13 @@ class PlayActivity : AppCompatActivity() {
         if (end <= start) {
             return
         }
-        val fg = StorySpans.argb(StorySpans.foreground(mark.style))
-        val bg = StorySpans.argb(StorySpans.background(mark.style))
-        if (fg != 0) {
-            text.setSpan(ForegroundColorSpan(fg), start, end, 0)
+        val fgCode = StorySpans.foreground(mark.style)
+        val bgCode = StorySpans.background(mark.style)
+        if (StorySpans.paintsForeground(fgCode)) {
+            text.setSpan(ForegroundColorSpan(StorySpans.argb(fgCode)), start, end, 0)
         }
-        if (bg != 0) {
-            text.setSpan(BackgroundColorSpan(bg), start, end, 0)
+        if (StorySpans.paintsBackground(bgCode)) {
+            text.setSpan(BackgroundColorSpan(StorySpans.argb(bgCode)), start, end, 0)
         }
     }
 
