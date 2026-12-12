@@ -87,6 +87,15 @@ class Vm {
     bool italic = false;
     bool fixed_pitch = false;
     bool timed_input = false;
+    /// Flags 1 bit 0. Off until a host can draw colours.
+    bool colours = false;
+    /// When false, a V5 undo request (Flags 2 bit 4) is cleared.
+    /// Layer 2 turns this on once `save_undo` exists.
+    bool undo = false;
+    /// Header `$2C`. Colour 2 is black.
+    Byte default_background = 2;
+    /// Header `$2D`. Colour 9 is white.
+    Byte default_foreground = 9;
   };
   void set_v4_header(V4Header header);
   [[nodiscard]] const V4Header& v4_header() const noexcept { return v4_header_; }
@@ -186,6 +195,7 @@ class Vm {
   void fail(const std::string& msg);
   void step();
   void execute(const Instruction& insn, const Word* ops, int nops);
+  void execute_extended(const Instruction& insn, const Word* ops, int nops);
 
   Word eval_operand(OperandType type, Word raw);
   void do_store(Byte var, Word value);

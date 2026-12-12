@@ -15,6 +15,7 @@ constexpr char kMagic[4] = {'Q', 'S', 'E', 'S'};
 constexpr std::uint16_t kSessionV1 = 1;
 constexpr std::uint16_t kSessionV2 = 2;
 constexpr std::uint16_t kSessionV3 = 3;
+constexpr std::uint16_t kSessionV4 = 4;
 
 class Wr {
  public:
@@ -128,7 +129,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
 
   Wr w;
   w.raw(kMagic, 4);
-  w.u16(kSessionV3);
+  w.u16(kSessionV4);
   w.blob(story_image_);
   w.u32(static_cast<std::uint32_t>(mem_.size()));
   w.raw(mem_.data(), mem_.size());
@@ -194,6 +195,10 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
   w.u8(v4_header_.italic ? 1 : 0);
   w.u8(v4_header_.fixed_pitch ? 1 : 0);
   w.u8(v4_header_.timed_input ? 1 : 0);
+  w.u8(v4_header_.colours ? 1 : 0);
+  w.u8(v4_header_.undo ? 1 : 0);
+  w.u8(v4_header_.default_background);
+  w.u8(v4_header_.default_foreground);
   out.swap(w.out);
   return true;
 }
@@ -213,7 +218,8 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     return false;
   }
   const std::uint16_t session_ver = r.u16();
-  if (session_ver != kSessionV1 && session_ver != kSessionV2 && session_ver != kSessionV3) {
+  if (session_ver != kSessionV1 && session_ver != kSessionV2 && session_ver != kSessionV3 &&
+      session_ver != kSessionV4) {
     set_error(error_out, "unsupported session");
     return false;
   }
@@ -350,6 +356,18 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     saved_header.italic = italic == 1;
     saved_header.fixed_pitch = fixed == 1;
     saved_header.timed_input = timed == 1;
+    if (session_ver >= kSessionV4) {
+      const std::uint8_t colours = r.u8();
+      const std::uint8_t undo = r.u8();
+      saved_header.default_background = r.u8();
+      saved_header.default_foreground = r.u8();
+      if (!r.ok || colours > 1 || undo > 1) {
+        set_error(error_out, "bad interpreter header");
+        return false;
+      }
+      saved_header.colours = colours == 1;
+      saved_header.undo = undo == 1;
+    }
     have_header = true;
   }
   if (static_base > mem.size()) {

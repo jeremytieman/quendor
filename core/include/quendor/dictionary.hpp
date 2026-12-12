@@ -27,6 +27,13 @@ struct DictionaryHeader {
 [[nodiscard]] std::array<Word, 3> encode_dictionary_word(const std::string& ascii, ZVersion ver,
                                                          int* words_out = nullptr);
 
+/// Same encoding, using the story's custom alphabet table when Version 5+
+/// header `$34` is non-zero. Abbreviations are not used. Text is lower-cased
+/// when the lower case letter is in A0 or A2.
+[[nodiscard]] std::array<Word, 3> encode_dictionary_word(const Memory& mem, const StoryHeader& hdr,
+                                                         const std::string& ascii,
+                                                         int* words_out = nullptr);
+
 /// Binary (or linear if unsorted) search. Returns byte address of entry, or 0.
 [[nodiscard]] Address dictionary_lookup(const Memory& mem, const DictionaryHeader& dict,
                                         const std::array<Word, 3>& encoded, int encoded_words);

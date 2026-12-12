@@ -1379,6 +1379,7 @@ int run_android_host_tests();
 int run_session_tests();
 int run_v4_structure_tests();
 int run_v4_opcode_tests();
+int run_v5_structure_tests();
 
 int main() {
   test_ztext_hello_words();
@@ -1411,6 +1412,7 @@ int main() {
   test_score_probe();
   g_failures += run_v4_structure_tests();
   g_failures += run_v4_opcode_tests();
+  g_failures += run_v5_structure_tests();
   g_failures += run_tui_screen_tests();
   g_failures += run_android_host_tests();
   g_failures += run_session_tests();

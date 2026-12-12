@@ -102,7 +102,21 @@ bool opcode_stores(OpCount count, Byte opcode, ZVersion ver) {
           return false;
       }
     case OpCount::EXT:
-      return true;
+      switch (opcode) {
+        case 0:   // save
+        case 1:   // restore
+        case 2:   // log_shift
+        case 3:   // art_shift
+        case 4:   // set_font
+        case 9:   // save_undo
+        case 10:  // restore_undo
+        case 12:  // check_unicode
+        case 19:  // get_wind_prop (V6)
+        case 29:  // buffer_screen (1.1)
+          return true;
+        default:
+          return false;  // print_unicode and the picture ops do not store
+      }
   }
   return false;
 }
@@ -126,9 +140,10 @@ bool opcode_branches(OpCount count, Byte opcode, ZVersion ver) {
           return false;
       }
     case OpCount::VAR:
-      return opcode == 23;
+      return opcode == 23 || (opcode == 31 && v >= 5);  // scan_table, check_arg_count
     case OpCount::EXT:
-      return false;
+      // picture_data, push_stack, make_menu. V5 stories do not emit these.
+      return opcode == 6 || opcode == 24 || opcode == 27;
   }
   return false;
 }

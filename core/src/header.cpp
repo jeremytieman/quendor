@@ -105,10 +105,32 @@ StoryHeader parse_header(const Memory& mem) {
     h.strings_offset = static_cast<Address>(mem.read16(0x2A)) * 8;
   }
   if (ver >= 5) {
+    h.terminating_chars = mem.read16(0x2E);
     h.alphabet_table = mem.read16(0x34);
     h.header_ext = mem.read16(0x36);
   }
   return h;
+}
+
+Word header_extension_word(const Memory& mem, Address table, int word_index) {
+  if (table == 0 || word_index < 0 || word_index > 0xFFFF) {
+    return 0;
+  }
+  if (static_cast<std::size_t>(table) + 1 >= mem.size()) {
+    return 0;
+  }
+  const Word count = mem.read16(table);
+  if (word_index == 0) {
+    return count;
+  }
+  if (static_cast<unsigned>(word_index) > count) {
+    return 0;
+  }
+  const Address addr = table + static_cast<Address>(word_index) * 2;
+  if (static_cast<std::size_t>(addr) + 1 >= mem.size()) {
+    return 0;
+  }
+  return mem.read16(addr);
 }
 
 }  // namespace quendor
