@@ -30,6 +30,17 @@ class QuendorEngine {
 
         /** ZSCII code that ended the timed line. 13 is Enter. */
         fun awaitedLineTerminator(): Int = 13
+
+        fun playSound(
+            number: Int,
+            effect: Int,
+            volume: Int,
+            repeats: Int,
+            channel: Int,
+            format: Int,
+            data: ByteArray?,
+        ) {
+        }
     }
 
     private var handle: Long = 0
@@ -58,6 +69,12 @@ class QuendorEngine {
 
     /** Null when the story loaded. */
     fun load(story: ByteArray): String? = nativeLoad(handle, story)
+
+    /** Null when the story and companion Blorb loaded. */
+    fun loadWithBlorb(story: ByteArray, blorb: ByteArray): String? =
+        nativeLoadWithBlorb(handle, story, blorb)
+
+    fun soundFinished(channel: Int) = nativeSoundFinished(handle, channel)
 
     fun run(): Int = nativeRun(handle)
 
@@ -128,11 +145,28 @@ class QuendorEngine {
     @Keep
     fun onAwaitLineTerminator(): Int = host?.awaitedLineTerminator() ?: 13
 
+    @Keep
+    fun onSound(
+        number: Int,
+        effect: Int,
+        volume: Int,
+        repeats: Int,
+        channel: Int,
+        format: Int,
+        data: ByteArray?,
+    ) {
+        host?.playSound(number, effect, volume, repeats, channel, format, data)
+    }
+
     private external fun nativeCreate(): Long
 
     private external fun nativeDestroy(handle: Long)
 
     private external fun nativeLoad(handle: Long, story: ByteArray): String?
+
+    private external fun nativeLoadWithBlorb(handle: Long, story: ByteArray, blorb: ByteArray): String?
+
+    private external fun nativeSoundFinished(handle: Long, channel: Int)
 
     private external fun nativeRun(handle: Long): Int
 
@@ -197,5 +231,8 @@ class QuendorEngine {
 
         @JvmStatic
         private external fun nativeStoryVersionAccepted(version: Int): Boolean
+
+        @JvmStatic
+        external fun nativeDecodeAiff(payload: ByteArray): ByteArray?
     }
 }

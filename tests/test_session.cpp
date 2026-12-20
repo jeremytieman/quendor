@@ -1,3 +1,4 @@
+#include "fixture_blorb.hpp"
 #include "fixture_v3.hpp"
 
 #include "quendor/host_port.hpp"
@@ -115,6 +116,83 @@ void test_fixed_pitch_accessor() {
   expect(vm.fixed_pitch(), "flags 2 bit 1 selects fixed pitch");
 }
 
+std::vector<quendor::Byte> hello_v5() {
+  std::vector<quendor::Byte> story(256, 0);
+  story[0] = 5;
+  story[0x04] = 0x00;
+  story[0x05] = 0x40;
+  story[0x06] = 0x00;
+  story[0x07] = 0x40;
+  story[0x0E] = 0x00;
+  story[0x0F] = 0x40;
+  story[0x1A] = 0x00;
+  story[0x1B] = 0x40;  // 64 * 4 = 256
+  story[0x40] = 0xBA;
+  return story;
+}
+
+std::vector<quendor::Byte> sound_companion() {
+  std::vector<quendor::test::BlorbPiece> pieces;
+  quendor::test::BlorbPiece aiff;
+  aiff.type = "FORM";
+  aiff.data = quendor::test::make_aiff_form(1, 1, 8, 22050, {0x10});
+  pieces.push_back(aiff);
+  return quendor::test::make_blorb(pieces, {quendor::test::BlorbIndexSpec{"Snd ", 3, 0}});
+}
+
+std::vector<quendor::Byte> sound_zblorb(const std::vector<quendor::Byte>& story) {
+  std::vector<quendor::test::BlorbPiece> pieces;
+  quendor::test::BlorbPiece zcod;
+  zcod.type = "ZCOD";
+  zcod.data = story;
+  pieces.push_back(zcod);
+  quendor::test::BlorbPiece aiff;
+  aiff.type = "FORM";
+  aiff.data = quendor::test::make_aiff_form(1, 1, 8, 22050, {0x10});
+  pieces.push_back(aiff);
+  return quendor::test::make_blorb(
+      pieces, {quendor::test::BlorbIndexSpec{"Exec", 0, 0}, quendor::test::BlorbIndexSpec{"Snd ", 3, 1}});
+}
+
+void test_blorb_session_roundtrip() {
+  const auto story = hello_v5();
+  const auto companion = sound_companion();
+  quendor::StringHost host;
+  quendor::Vm vm(host);
+  std::string err;
+  expect(vm.load_with_blorb(story, companion, &err), "companion session load");
+  expect(vm.has_blorb() && vm.blorb().sound(3) != nullptr, "companion sound is indexed");
+  std::vector<quendor::Byte> blob;
+  expect(vm.export_session(blob, &err), "companion session exports");
+
+  quendor::StringHost other_host;
+  quendor::Vm other(other_host);
+  expect(other.import_session(blob, &err), "companion session imports");
+  if (!other.has_blorb()) {
+    std::fprintf(stderr, "  companion import err: %s\n", err.c_str());
+  }
+  expect(other.has_blorb() && other.blorb().sound(3) != nullptr,
+         "companion session restores the Blorb sound");
+
+  const auto zblorb = sound_zblorb(story);
+  quendor::StringHost zhost;
+  quendor::Vm zvm(zhost);
+  expect(zvm.load(zblorb, &err), "zblorb session load");
+  expect(zvm.has_blorb() && zvm.blorb().has_exec, "zblorb keeps its executable");
+  std::vector<quendor::Byte> zblob;
+  expect(zvm.export_session(zblob, &err), "zblorb session exports");
+
+  quendor::StringHost zother_host;
+  quendor::Vm zother(zother_host);
+  const bool imported = zother.import_session(zblob, &err);
+  if (!imported) {
+    std::fprintf(stderr, "  zblorb import err: %s\n", err.c_str());
+  }
+  expect(imported, "zblorb session imports");
+  expect(zother.has_blorb() && zother.blorb().has_exec && zother.blorb().sound(3) != nullptr,
+         "zblorb session restores the embedded story and sound");
+}
+
 void test_story_version_accepted() {
   expect(quendor::story_version_accepted(1) && quendor::story_version_accepted(3) &&
              quendor::story_version_accepted(4) && quendor::story_version_accepted(5),
@@ -130,6 +208,7 @@ int run_session_tests() {
   test_session_roundtrip();
   test_display_caps();
   test_fixed_pitch_accessor();
+  test_blorb_session_roundtrip();
   test_story_version_accepted();
   return g_fail;
 }

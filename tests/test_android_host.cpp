@@ -1,4 +1,5 @@
 #include "android_host.hpp"
+#include "jni_sound.hpp"
 #include "fixture_v3.hpp"
 #include "fixture_v4.hpp"
 #include "utf16_utf8.hpp"
@@ -9,6 +10,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <string>
 #include <vector>
 
@@ -320,6 +322,16 @@ void test_v5_terminator_list_expands_wildcard() {
   expect(!has(255) && !has(155), "the wildcard itself and extra characters are not keys");
 }
 
+void test_sound_signature_and_availability() {
+  expect(std::string(kQuendorOnSoundSignature) == "(IIIIII[B)V",
+         "JNI onSound takes six ints and a byte array");
+  quendor::AndroidHost host;
+  host.sound_fn = [](const quendor::HostPort::SoundCommand&) {};
+  expect(!host.sound_available(), "sound stays unavailable until JNI binds onSound");
+  host.sound_ready = true;
+  expect(host.sound_available(), "sound is available after the JNI method is bound");
+}
+
 int run_android_host_tests() {
   test_utf16_emoji_is_utf8();
   test_host_buffer();
@@ -331,5 +343,6 @@ int run_android_host_tests() {
   test_v4_quetzal_callback();
   test_v5_font3_and_colour();
   test_v5_terminator_list_expands_wildcard();
+  test_sound_signature_and_availability();
   return g_fail;
 }

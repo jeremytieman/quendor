@@ -48,12 +48,14 @@ std::string to_lower_zscii(std::string s) {
 namespace {
 
 bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, StoryHeader& header,
-                       bool& has_blorb, BlorbFile& blorb, ObjectTable& objects, std::string& last_error,
-                       const StoryPackage& pkg, std::string* error_out) {
+                       bool& has_blorb, BlorbFile& blorb, std::vector<Byte>& blorb_image,
+                       ObjectTable& objects, std::string& last_error, const StoryPackage& pkg,
+                       std::string* error_out) {
   if (!pkg.ok) {
     story_image.clear();
     has_blorb = false;
     blorb = BlorbFile{};
+    blorb_image.clear();
     last_error = pkg.error;
     if (error_out) {
       *error_out = pkg.error;
@@ -66,6 +68,7 @@ bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, Stor
     mem.clear();
     has_blorb = false;
     blorb = BlorbFile{};
+    blorb_image.clear();
     last_error = r.error;
     if (error_out) {
       *error_out = r.error;
@@ -77,6 +80,7 @@ bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, Stor
     mem.clear();
     has_blorb = false;
     blorb = BlorbFile{};
+    blorb_image.clear();
     last_error = "story version not supported";
     if (error_out) {
       *error_out = last_error;
@@ -87,6 +91,7 @@ bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, Stor
   story_image.assign(mem.data(), mem.data() + mem.size());
   has_blorb = pkg.has_blorb;
   blorb = pkg.blorb;
+  blorb_image = pkg.blorb_bytes;
   objects.reset(&mem, &header);
   vm.reset();
   return true;
@@ -97,23 +102,23 @@ bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, Stor
 bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
   clear_score_cache();
   const StoryPackage pkg = unpack_story_bytes(std::move(story_bytes));
-  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
-                           last_error_, pkg, error_out);
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, blorb_image_,
+                           objects_, last_error_, pkg, error_out);
 }
 
 bool Vm::load_with_blorb(std::vector<Byte> story_bytes, std::vector<Byte> blorb_bytes,
                          std::string* error_out) {
   clear_score_cache();
   const StoryPackage pkg = attach_companion_blorb(std::move(story_bytes), std::move(blorb_bytes));
-  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
-                           last_error_, pkg, error_out);
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, blorb_image_,
+                           objects_, last_error_, pkg, error_out);
 }
 
 bool Vm::load_file(const std::string& path, std::string* error_out) {
   clear_score_cache();
   const StoryPackage pkg = load_story_package_file(path);
-  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
-                           last_error_, pkg, error_out);
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, blorb_image_,
+                           objects_, last_error_, pkg, error_out);
 }
 
 void Vm::apply_rst_header_fields() {

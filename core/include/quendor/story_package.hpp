@@ -17,6 +17,7 @@ struct StoryPackage {
   std::vector<Byte> story;
   bool has_blorb = false;
   BlorbFile blorb;
+  std::vector<Byte> blorb_bytes;
 };
 
 /// Sniff `bytes`. A Blorb with `Exec`/`ZCOD` yields that story. A raw story is

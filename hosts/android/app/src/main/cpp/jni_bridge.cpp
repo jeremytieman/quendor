@@ -1,10 +1,13 @@
 #include "android_host.hpp"
+#include "jni_sound.hpp"
 #include "utf16_utf8.hpp"
 
+#include "quendor/aiff.hpp"
 #include "quendor/unicode.hpp"
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
+#include <android/log.h>
 #include <jni.h>
 
 #include <cstdint>
@@ -26,6 +29,7 @@ struct Engine {
   jmethodID line_mid = nullptr;
   jmethodID line_text_mid = nullptr;
   jmethodID line_term_mid = nullptr;
+  jmethodID sound_mid = nullptr;
 
   Engine() : vm(host) {
     host.save_fn = [this](const std::vector<std::uint8_t>& data) { return call_save(data); };
@@ -36,10 +40,11 @@ struct Engine {
     host.line_fn = [this](std::string& out, std::uint16_t& terminator, int timeout_tenths) {
       return call_line(out, terminator, timeout_tenths);
     };
+    host.sound_fn = [this](const quendor::HostPort::SoundCommand& command) { call_sound(command); };
   }
 
   void cache_methods(JNIEnv* jni, jobject thiz) {
-    if (save_mid != nullptr && restore_mid != nullptr) {
+    if (save_mid != nullptr && restore_mid != nullptr && sound_mid != nullptr) {
       return;
     }
     jclass cls = jni->GetObjectClass(thiz);
@@ -82,7 +87,44 @@ struct Engine {
         jni->ExceptionClear();
       }
     }
+    if (sound_mid == nullptr) {
+      sound_mid = jni->GetMethodID(cls, "onSound", kQuendorOnSoundSignature);
+      if (sound_mid == nullptr) {
+        jni->ExceptionClear();
+        __android_log_print(ANDROID_LOG_ERROR, "quendor",
+                            "onSound%s is missing; sound stays unavailable",
+                            kQuendorOnSoundSignature);
+      }
+    }
+    host.sound_ready = sound_mid != nullptr;
     jni->DeleteLocalRef(cls);
+  }
+
+  void call_sound(const quendor::HostPort::SoundCommand& command) {
+    if (env == nullptr || self == nullptr || sound_mid == nullptr) {
+      return;
+    }
+    jbyteArray arr = nullptr;
+    if (command.data != nullptr && command.size > 0 &&
+        command.size <= static_cast<std::size_t>(INT32_MAX)) {
+      arr = env->NewByteArray(static_cast<jsize>(command.size));
+      if (arr != nullptr) {
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(command.size),
+                                reinterpret_cast<const jbyte*>(command.data));
+      } else {
+        env->ExceptionClear();
+      }
+    }
+    env->CallVoidMethod(self, sound_mid, static_cast<jint>(command.number),
+                        static_cast<jint>(command.effect), static_cast<jint>(command.volume),
+                        static_cast<jint>(command.repeats), static_cast<jint>(command.channel),
+                        static_cast<jint>(command.format), arr);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+    }
+    if (arr != nullptr) {
+      env->DeleteLocalRef(arr);
+    }
   }
 
   bool call_save(const std::vector<std::uint8_t>& data) {
@@ -232,26 +274,21 @@ Java_org_quendor_app_QuendorEngine_nativeDestroy(JNIEnv*, jobject, jlong handle)
   delete engine_of(handle);
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_org_quendor_app_QuendorEngine_nativeLoad(JNIEnv* env, jobject, jlong handle,
-                                              jbyteArray story) {
-  Engine* engine = engine_of(handle);
-  if (engine == nullptr || story == nullptr) {
-    return utf(env, "no story");
+namespace {
+
+std::vector<quendor::Byte> bytes_of(JNIEnv* env, jbyteArray arr) {
+  if (arr == nullptr) {
+    return {};
   }
-  const jsize n = env->GetArrayLength(story);
+  const jsize n = env->GetArrayLength(arr);
   std::vector<quendor::Byte> bytes(static_cast<std::size_t>(n > 0 ? n : 0));
   if (n > 0) {
-    env->GetByteArrayRegion(story, 0, n, reinterpret_cast<jbyte*>(bytes.data()));
+    env->GetByteArrayRegion(arr, 0, n, reinterpret_cast<jbyte*>(bytes.data()));
   }
-  std::string err;
-  bool ok = false;
-  try {
-    ok = engine->vm.load(std::move(bytes), &err);
-  } catch (const std::exception& ex) {
-    err = ex.what();
-    ok = false;
-  }
+  return bytes;
+}
+
+jstring load_result(JNIEnv* env, bool ok, std::string err) {
   if (!ok) {
     if (err.empty()) {
       err = "load failed";
@@ -259,6 +296,103 @@ Java_org_quendor_app_QuendorEngine_nativeLoad(JNIEnv* env, jobject, jlong handle
     return utf(env, err);
   }
   return nullptr;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeLoad(JNIEnv* env, jobject, jlong handle,
+                                              jbyteArray story) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || story == nullptr) {
+    return utf(env, "no story");
+  }
+  std::string err;
+  bool ok = false;
+  try {
+    ok = engine->vm.load(bytes_of(env, story), &err);
+  } catch (const std::exception& ex) {
+    err = ex.what();
+    ok = false;
+  }
+  return load_result(env, ok, err);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_quendor_app_QuendorEngine_nativeLoadWithBlorb(JNIEnv* env, jobject, jlong handle,
+                                                       jbyteArray story, jbyteArray blorb) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr || story == nullptr || blorb == nullptr) {
+    return utf(env, "no story");
+  }
+  std::string err;
+  bool ok = false;
+  try {
+    ok = engine->vm.load_with_blorb(bytes_of(env, story), bytes_of(env, blorb), &err);
+  } catch (const std::exception& ex) {
+    err = ex.what();
+    ok = false;
+  }
+  return load_result(env, ok, err);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_quendor_app_QuendorEngine_nativeSoundFinished(JNIEnv* env, jobject self, jlong handle,
+                                                       jint channel) {
+  Engine* engine = engine_of(handle);
+  if (engine == nullptr) {
+    return;
+  }
+  engine->cache_methods(env, self);
+  engine->env = env;
+  engine->self = self;
+  try {
+    const auto ch = channel == 1 ? quendor::HostPort::SoundChannel::Music
+                                 : quendor::HostPort::SoundChannel::Sample;
+    engine->vm.sound_finished(ch);
+  } catch (const std::exception&) {
+  }
+  engine->env = nullptr;
+  engine->self = nullptr;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_quendor_app_QuendorEngine_nativeDecodeAiff(JNIEnv* env, jclass, jbyteArray payload) {
+  if (payload == nullptr) {
+    return nullptr;
+  }
+  const auto bytes = bytes_of(env, payload);
+  const auto pcm = quendor::decode_aiff(bytes.data(), bytes.size());
+  if (!pcm.ok) {
+    return nullptr;
+  }
+  // rate, channels, then little-endian PCM16 samples.
+  const std::size_t nbytes = 8 + pcm.samples.size() * 2;
+  if (nbytes > static_cast<std::size_t>(INT32_MAX)) {
+    return nullptr;
+  }
+  jbyteArray arr = env->NewByteArray(static_cast<jsize>(nbytes));
+  if (arr == nullptr) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  std::vector<jbyte> out(nbytes);
+  const auto rate = static_cast<std::uint32_t>(pcm.sample_rate);
+  out[0] = static_cast<jbyte>(rate & 0xFF);
+  out[1] = static_cast<jbyte>((rate >> 8) & 0xFF);
+  out[2] = static_cast<jbyte>((rate >> 16) & 0xFF);
+  out[3] = static_cast<jbyte>((rate >> 24) & 0xFF);
+  out[4] = static_cast<jbyte>(pcm.channels & 0xFF);
+  out[5] = 0;
+  out[6] = 0;
+  out[7] = 0;
+  for (std::size_t i = 0; i < pcm.samples.size(); ++i) {
+    const auto s = static_cast<std::uint16_t>(pcm.samples[i]);
+    out[8 + i * 2] = static_cast<jbyte>(s & 0xFF);
+    out[8 + i * 2 + 1] = static_cast<jbyte>((s >> 8) & 0xFF);
+  }
+  env->SetByteArrayRegion(arr, 0, static_cast<jsize>(nbytes), out.data());
+  return arr;
 }
 
 extern "C" JNIEXPORT jint JNICALL
