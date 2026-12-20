@@ -1,5 +1,6 @@
 #pragma once
 
+#include "quendor/blorb.hpp"
 #include "quendor/decode.hpp"
 #include "quendor/header.hpp"
 #include "quendor/host_port.hpp"
@@ -23,6 +24,11 @@ class Vm {
 
   bool load(std::vector<Byte> story_bytes, std::string* error_out = nullptr);
   bool load_file(const std::string& path, std::string* error_out = nullptr);
+  /// Load a raw story together with a companion resource Blorb.
+  bool load_with_blorb(std::vector<Byte> story_bytes, std::vector<Byte> blorb_bytes,
+                       std::string* error_out = nullptr);
+  [[nodiscard]] bool has_blorb() const noexcept { return has_blorb_; }
+  [[nodiscard]] const BlorbFile& blorb() const noexcept { return blorb_; }
 
   /// Soft restart: reload initial dynamic, empty stacks, preserve Flags2 bits 0–1.
   void restart();
@@ -138,6 +144,8 @@ class Vm {
   Memory mem_;
   std::vector<Byte> story_image_;  // pristine story for restart / CMem
   StoryHeader header_;
+  bool has_blorb_ = false;
+  BlorbFile blorb_{};
   Stack stack_;
   ObjectTable objects_;
   Address pc_ = 0;

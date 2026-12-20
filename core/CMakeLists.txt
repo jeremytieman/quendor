@@ -4,6 +4,7 @@ add_library(quendor_core
   src/header.cpp
   src/loader.cpp
   src/blorb.cpp
+  src/story_package.cpp
   src/text.cpp
   src/dictionary.cpp
   src/dictionary_lex.cpp
