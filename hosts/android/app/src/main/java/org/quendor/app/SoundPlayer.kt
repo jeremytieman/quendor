@@ -22,8 +22,53 @@ class SoundPlayer(
     private var musicRepeatsLeft = 0
     private var sampleGeneration = 0
     private var musicGeneration = 0
+    private var paused = false
+    private var tones: ToneGenerator? = null
+    private val lock = Any()
 
     fun play(
+        number: Int,
+        effect: Int,
+        volume: Int,
+        repeats: Int,
+        channel: Int,
+        format: Int,
+        data: ByteArray?,
+    ) {
+        synchronized(lock) {
+            playLocked(number, effect, volume, repeats, channel, format, data)
+        }
+    }
+
+    fun pause() {
+        synchronized(lock) {
+            paused = true
+            sampleTrack?.pause()
+            musicPlayer?.pause()
+        }
+    }
+
+    fun resume() {
+        synchronized(lock) {
+            if (!paused) {
+                return
+            }
+            paused = false
+            sampleTrack?.play()
+            musicPlayer?.start()
+        }
+    }
+
+    fun release() {
+        synchronized(lock) {
+            stopChannel(CHANNEL_SAMPLE, notify = false)
+            stopChannel(CHANNEL_MUSIC, notify = false)
+            tones?.release()
+            tones = null
+        }
+    }
+
+    private fun playLocked(
         number: Int,
         effect: Int,
         volume: Int,
@@ -57,15 +102,11 @@ class SoundPlayer(
         }
     }
 
-    fun release() {
-        stopChannel(CHANNEL_SAMPLE, notify = false)
-        stopChannel(CHANNEL_MUSIC, notify = false)
-    }
-
     private fun startSample(aiff: ByteArray, gain: Float, repeats: Int) {
         stopChannel(CHANNEL_SAMPLE, notify = false)
-        val decoded = QuendorEngine.nativeDecodeAiff(aiff) ?: return
-        if (decoded.size < 8) {
+        val decoded = QuendorEngine.nativeDecodeAiff(aiff)
+        if (decoded == null || decoded.size < 8) {
+            onFinished(CHANNEL_SAMPLE)
             return
         }
         val rate = le32(decoded, 0)
@@ -115,7 +156,9 @@ class SoundPlayer(
             track.notificationMarkerPosition = frames
         }
         sampleTrack = track
-        track.play()
+        if (!paused) {
+            track.play()
+        }
     }
 
     private fun startMusic(data: ByteArray, format: Int, gain: Float, repeats: Int) {
@@ -147,9 +190,17 @@ class SoundPlayer(
                 stopChannel(CHANNEL_MUSIC, notify = true)
             }
         }
-        player.prepare()
-        player.start()
-        musicPlayer = player
+        try {
+            player.prepare()
+            musicPlayer = player
+            if (!paused) {
+                player.start()
+            }
+        } catch (_: Exception) {
+            player.release()
+            musicPlayer = null
+            onFinished(CHANNEL_MUSIC)
+        }
     }
 
     private fun stopChannel(channel: Int, notify: Boolean) {
@@ -173,9 +224,11 @@ class SoundPlayer(
     private fun bleep(number: Int) {
         val tone = if (number == 2) ToneGenerator.TONE_CDMA_LOW_L else ToneGenerator.TONE_PROP_BEEP
         try {
-            val gen = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+            val gen = tones ?: ToneGenerator(AudioManager.STREAM_MUSIC, 80).also { tones = it }
             gen.startTone(tone, 150)
         } catch (_: Exception) {
+            tones?.release()
+            tones = null
         }
     }
 

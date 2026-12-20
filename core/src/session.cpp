@@ -1,3 +1,4 @@
+#include "quendor/blorb.hpp"
 #include "quendor/vm.hpp"
 
 #include <cstring>
@@ -437,8 +438,21 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
 
   // Parsed. load() replaces the machine; a failure here is reported as-is.
   std::string load_err;
-  const bool loaded = blorb_bytes.empty() ? load(story, &load_err)
-                                          : load_with_blorb(story, blorb_bytes, &load_err);
+  bool loaded = false;
+  if (blorb_bytes.empty()) {
+    loaded = load(story, &load_err);
+  } else if (looks_like_blorb(blorb_bytes)) {
+    const BlorbFile parsed = parse_blorb(blorb_bytes);
+    // A .zblorb stores the story inside the container. Reloading that file as
+    // a companion would reject the Exec chunk and drop the session.
+    if (parsed.ok && parsed.has_exec) {
+      loaded = load(blorb_bytes, &load_err);
+    } else {
+      loaded = load_with_blorb(story, blorb_bytes, &load_err);
+    }
+  } else {
+    loaded = load_with_blorb(story, blorb_bytes, &load_err);
+  }
   if (!loaded) {
     set_error(error_out, load_err.empty() ? "session story failed to load" : load_err);
     return false;

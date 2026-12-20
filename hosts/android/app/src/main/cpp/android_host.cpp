@@ -432,7 +432,9 @@ std::string AndroidHost::fatal_message() const {
   return fatal_;
 }
 
-bool AndroidHost::sound_available() const { return static_cast<bool>(sound_fn); }
+bool AndroidHost::sound_available() const {
+  return sound_ready && static_cast<bool>(sound_fn);
+}
 
 void AndroidHost::sound_command(const SoundCommand& command) {
   if (sound_fn) {

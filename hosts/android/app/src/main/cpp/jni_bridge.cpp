@@ -1,4 +1,5 @@
 #include "android_host.hpp"
+#include "jni_sound.hpp"
 #include "utf16_utf8.hpp"
 
 #include "quendor/aiff.hpp"
@@ -6,6 +7,7 @@
 #include "quendor/version.hpp"
 #include "quendor/vm.hpp"
 
+#include <android/log.h>
 #include <jni.h>
 
 #include <cstdint>
@@ -86,11 +88,15 @@ struct Engine {
       }
     }
     if (sound_mid == nullptr) {
-      sound_mid = jni->GetMethodID(cls, "onSound", "(IIIII[B)V");
+      sound_mid = jni->GetMethodID(cls, "onSound", kQuendorOnSoundSignature);
       if (sound_mid == nullptr) {
         jni->ExceptionClear();
+        __android_log_print(ANDROID_LOG_ERROR, "quendor",
+                            "onSound%s is missing; sound stays unavailable",
+                            kQuendorOnSoundSignature);
       }
     }
+    host.sound_ready = sound_mid != nullptr;
     jni->DeleteLocalRef(cls);
   }
 

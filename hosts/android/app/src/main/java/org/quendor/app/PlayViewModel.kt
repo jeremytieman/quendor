@@ -314,14 +314,23 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             main.post { banner.value = text(R.string.story_not_zmachine) }
             return
         }
-        val companion = findCompanion(uri)
-        if (companion != null) {
-            openOnVm(bytes, companion)
-            return
+        when (val companion = findCompanion(uri)) {
+            is CompanionLookup.Found -> openOnVm(bytes, companion.bytes)
+            CompanionLookup.Denied -> {
+                pendingStory = bytes
+                openOnVm(bytes, null)
+                main.post { askCompanion.value = true }
+            }
+            CompanionLookup.Missing -> openOnVm(bytes, null)
         }
-        pendingStory = bytes
-        openOnVm(bytes, null)
-        main.post { askCompanion.value = true }
+    }
+
+    fun pauseAudio() {
+        sounds.pause()
+    }
+
+    fun resumeAudio() {
+        sounds.resume()
     }
 
     fun openCompanion(uri: Uri) {
@@ -372,15 +381,22 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private sealed class CompanionLookup {
+        data class Found(val bytes: ByteArray) : CompanionLookup()
+        data object Missing : CompanionLookup()
+        data object Denied : CompanionLookup()
+    }
+
     /** SAF grants one document. A sibling URI is tried; many providers refuse it. */
-    private fun findCompanion(uri: Uri): ByteArray? {
-        val name = queryName(uri) ?: return null
+    private fun findCompanion(uri: Uri): CompanionLookup {
+        val name = queryName(uri) ?: return CompanionLookup.Missing
         val resolver = getApplication<Application>().contentResolver
         val docId = try {
             android.provider.DocumentsContract.getDocumentId(uri)
         } catch (_: Exception) {
             null
-        } ?: return null
+        } ?: return CompanionLookup.Missing
+        var denied = false
         for (sibling in StoryKind.companionNames(name)) {
             val siblingId = StoryKind.siblingDocumentId(docId, sibling) ?: continue
             val siblingUri = try {
@@ -390,14 +406,17 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             } ?: continue
             val bytes = try {
                 resolver.openInputStream(siblingUri)?.use { StoryBytes.readCapped(it, MAX_STORY) }
+            } catch (_: SecurityException) {
+                denied = true
+                null
             } catch (_: Exception) {
                 null
             }
             if (bytes is StoryBytes.Result.Ok && StoryKind.looksLikeBlorb(bytes.data)) {
-                return bytes.data
+                return CompanionLookup.Found(bytes.data)
             }
         }
-        return null
+        return if (denied) CompanionLookup.Denied else CompanionLookup.Missing
     }
 
     private fun queryName(uri: Uri): String? {

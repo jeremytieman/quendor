@@ -228,10 +228,12 @@ class PlayActivity : AppCompatActivity() {
         val reason = pendingShow ?: CommandInput.ShowWhen.Resume
         pendingShow = null
         requestIme(reason)
+        model.resumeAudio()
     }
 
     override fun onPause() {
         resumed = false
+        model.pauseAudio()
         super.onPause()
     }
 

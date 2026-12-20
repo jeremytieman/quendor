@@ -32,6 +32,9 @@ class AndroidHost final : public HostPort {
   KeyFn key_fn;
   LineFn line_fn;
   SoundFn sound_fn;
+  /// False until JNI has bound QuendorEngine.onSound. A failed lookup must
+  /// not leave Flags 2 claiming that sound works.
+  bool sound_ready = false;
 
   void print_char(std::uint16_t zscii) override;
   void draw_status(const std::string& left, const std::string& right) override;
