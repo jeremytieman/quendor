@@ -1378,6 +1378,7 @@ int run_tui_screen_tests();
 int run_android_host_tests();
 int run_session_tests();
 int run_loader_length_tests();
+int run_blorb_tests();
 int run_v4_structure_tests();
 int run_v4_opcode_tests();
 int run_v5_structure_tests();
@@ -1420,6 +1421,7 @@ int main() {
   g_failures += run_android_host_tests();
   g_failures += run_session_tests();
   g_failures += run_loader_length_tests();
+  g_failures += run_blorb_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

@@ -3,6 +3,7 @@ add_library(quendor_core
   src/memory.cpp
   src/header.cpp
   src/loader.cpp
+  src/blorb.cpp
   src/text.cpp
   src/dictionary.cpp
   src/dictionary_lex.cpp
