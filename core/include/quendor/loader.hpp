@@ -15,6 +15,8 @@ struct LoadResult {
 };
 
 /// Load raw .z3/.z5 (etc.) bytes into a Memory image and parse the header.
+/// When the header length field is present and no larger than the on-disk
+/// size, acceptance uses that story length and trailing padding is dropped.
 [[nodiscard]] LoadResult load_story_bytes(Memory& mem, std::vector<Byte> bytes);
 [[nodiscard]] LoadResult load_story_file(Memory& mem, const std::string& path);
 
