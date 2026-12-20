@@ -2,6 +2,7 @@
 #include "quendor/dictionary.hpp"
 #include "quendor/quetzal.hpp"
 #include "quendor/status.hpp"
+#include "quendor/story_package.hpp"
 #include "quendor/text.hpp"
 #include "quendor/unicode.hpp"
 #include "quendor/version.hpp"
@@ -44,56 +45,75 @@ std::string to_lower_zscii(std::string s) {
 
 }  // namespace
 
-bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
-  clear_score_cache();
-  const LoadResult r = load_story_bytes(mem_, std::move(story_bytes));
+namespace {
+
+bool finish_story_load(Vm& vm, Memory& mem, std::vector<Byte>& story_image, StoryHeader& header,
+                       bool& has_blorb, BlorbFile& blorb, ObjectTable& objects, std::string& last_error,
+                       const StoryPackage& pkg, std::string* error_out) {
+  if (!pkg.ok) {
+    story_image.clear();
+    has_blorb = false;
+    blorb = BlorbFile{};
+    last_error = pkg.error;
+    if (error_out) {
+      *error_out = pkg.error;
+    }
+    return false;
+  }
+  const LoadResult r = load_story_bytes(mem, pkg.story);
   if (!r.ok) {
-    story_image_.clear();
+    story_image.clear();
+    mem.clear();
+    has_blorb = false;
+    blorb = BlorbFile{};
+    last_error = r.error;
     if (error_out) {
       *error_out = r.error;
     }
-    last_error_ = r.error;
     return false;
   }
   if (!story_version_accepted(static_cast<int>(r.header.version))) {
-    story_image_.clear();
-    mem_.clear();
-    last_error_ = "story version not supported";
+    story_image.clear();
+    mem.clear();
+    has_blorb = false;
+    blorb = BlorbFile{};
+    last_error = "story version not supported";
     if (error_out) {
-      *error_out = last_error_;
+      *error_out = last_error;
     }
     return false;
   }
-  header_ = r.header;
-  story_image_.assign(mem_.data(), mem_.data() + mem_.size());
-  objects_.reset(&mem_, &header_);
-  reset();
+  header = r.header;
+  story_image.assign(mem.data(), mem.data() + mem.size());
+  has_blorb = pkg.has_blorb;
+  blorb = pkg.blorb;
+  objects.reset(&mem, &header);
+  vm.reset();
   return true;
+}
+
+}  // namespace
+
+bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
+  clear_score_cache();
+  const StoryPackage pkg = unpack_story_bytes(std::move(story_bytes));
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
+                           last_error_, pkg, error_out);
+}
+
+bool Vm::load_with_blorb(std::vector<Byte> story_bytes, std::vector<Byte> blorb_bytes,
+                         std::string* error_out) {
+  clear_score_cache();
+  const StoryPackage pkg = attach_companion_blorb(std::move(story_bytes), std::move(blorb_bytes));
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
+                           last_error_, pkg, error_out);
 }
 
 bool Vm::load_file(const std::string& path, std::string* error_out) {
   clear_score_cache();
-  const LoadResult r = load_story_file(mem_, path);
-  if (!r.ok) {
-    if (error_out) {
-      *error_out = r.error;
-    }
-    last_error_ = r.error;
-    return false;
-  }
-  if (!story_version_accepted(static_cast<int>(r.header.version))) {
-    mem_.clear();
-    last_error_ = "story version not supported";
-    if (error_out) {
-      *error_out = last_error_;
-    }
-    return false;
-  }
-  header_ = r.header;
-  story_image_.assign(mem_.data(), mem_.data() + mem_.size());
-  objects_.reset(&mem_, &header_);
-  reset();
-  return true;
+  const StoryPackage pkg = load_story_package_file(path);
+  return finish_story_load(*this, mem_, story_image_, header_, has_blorb_, blorb_, objects_,
+                           last_error_, pkg, error_out);
 }
 
 void Vm::apply_rst_header_fields() {

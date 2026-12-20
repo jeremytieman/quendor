@@ -977,7 +977,7 @@ class StdioHost final : public quendor::HostPort {
 void usage(const char* argv0) {
   std::fprintf(stderr,
                "Usage: %s [--run] [--save-file PATH] [--no-save-prompt] [--line-status]\n"
-               "          [--rng-seed N] <story>\n"
+               "          [--rng-seed N] <story-or-zblorb>\n"
                "  (default) load and print header smoke info\n"
                "  --run              execute until quit / need-input / error\n"
                "  --save-file PATH   default Quetzal path (also restore)\n"
