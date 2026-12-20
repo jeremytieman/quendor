@@ -1380,6 +1380,7 @@ int run_session_tests();
 int run_loader_length_tests();
 int run_blorb_tests();
 int run_story_package_tests();
+int run_sound_tests();
 int run_v4_structure_tests();
 int run_v4_opcode_tests();
 int run_v5_structure_tests();
@@ -1424,6 +1425,7 @@ int main() {
   g_failures += run_loader_length_tests();
   g_failures += run_blorb_tests();
   g_failures += run_story_package_tests();
+  g_failures += run_sound_tests();
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

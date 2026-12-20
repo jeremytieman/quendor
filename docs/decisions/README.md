@@ -13,6 +13,7 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 | [`0007-v4-sound-noop.md`](0007-v4-sound-noop.md) | V4 `sound_effect` is accepted and ignored | Accepted |
 | [`0008-v5-screen-units-and-colours.md`](0008-v5-screen-units-and-colours.md) | V5 screen units, default colours, and capability bits | Accepted |
 | [`0009-v5-undo-and-revision.md`](0009-v5-undo-and-revision.md) | V5 undo slot, shift edge cases, and Standard 1.0 | Accepted |
+| [`0010-blorb-sound-channels.md`](0010-blorb-sound-channels.md) | Blorb sound channels and `sound_effect` | Accepted |
 
 ## Template
 

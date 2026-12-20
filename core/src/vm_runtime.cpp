@@ -169,7 +169,7 @@ void Vm::apply_v4_header() {
   if (ver >= 5 && v4_header_.colours) {
     flags = static_cast<Byte>(flags | 0x01);
   }
-  // Pictures (bit 1) and sound (bit 5) stay clear. Sound is decision 0007.
+  // Pictures (bit 1) and sound (bit 5) stay clear. Bit 5 is a Version 6 flag.
   mem_.write8(0x01, flags);
 
   if (ver < 5 || mem_.size() < 0x2E) {
@@ -187,8 +187,12 @@ void Vm::apply_v4_header() {
   mem_.write8(0x2D, v4_header_.default_foreground);
 
   Word f2 = mem_.read16(0x10);
-  // Pictures, mouse, sound, and menus are not provided.
-  f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x01A8));
+  // Pictures, mouse, and menus are not provided. Sound stays requested only
+  // when a Blorb with sounds is loaded and the host can play them.
+  f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x0128));
+  if (!sound_resources_ready()) {
+    f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x0080));
+  }
   if (!v4_header_.undo) {
     f2 = static_cast<Word>(f2 & ~static_cast<Word>(0x0010));
   }
@@ -257,6 +261,7 @@ void Vm::reset() {
   pending_store_var_ = 0;
   clear_undo();
   interrupts_.clear();
+  stop_all_sounds();
   apply_rst_header_fields();
   reset_screen();
   if (header_.version == ZVersion::V6) {
@@ -2115,6 +2120,178 @@ void Vm::do_restore_table(const Instruction& insn, const Word* ops, int nops) {
   }
   if (insn.has_store) {
     do_store(insn.store_var, static_cast<Word>(count));
+  }
+}
+
+bool Vm::sound_resources_ready() const {
+  return has_blorb_ && !blorb_.sounds.empty() && host_.sound_available();
+}
+
+void Vm::stop_all_sounds() {
+  HostPort::SoundCommand stop;
+  stop.number = 0;
+  stop.effect = 3;
+  if (sample_.active || music_.active || host_.sound_available()) {
+    host_.sound_command(stop);
+  }
+  sample_ = PlayingSound{};
+  music_ = PlayingSound{};
+}
+
+void Vm::sound_finished(HostPort::SoundChannel channel) {
+  PlayingSound& slot = (channel == HostPort::SoundChannel::Music) ? music_ : sample_;
+  if (!slot.active) {
+    return;
+  }
+  const Word routine = slot.routine;
+  slot = PlayingSound{};
+  if (routine == 0 || probe_active_) {
+    return;
+  }
+  const RunState saved = state_;
+  if (saved == RunState::NeedInput) {
+    state_ = RunState::Running;
+  }
+  Word result = 0;
+  call_interrupt(routine, result);
+  if (state_ == RunState::Running && saved == RunState::NeedInput) {
+    state_ = RunState::NeedInput;
+  }
+}
+
+void Vm::do_sound_effect(const Word* ops, int nops) {
+  const int ver = static_cast<int>(header_.version);
+  int number = (nops > 0) ? static_cast<int>(ops[0]) : 1;
+  int effect = (nops > 1) ? static_cast<int>(ops[1]) : 2;
+  Word volume_word = (nops > 2) ? ops[2] : 8;
+  const Word routine = (nops > 3) ? ops[3] : 0;
+
+  if (nops == 0) {
+    number = 1;
+    effect = 2;
+  }
+
+  int volume = static_cast<int>(volume_word & 0xFF);
+  int repeats = static_cast<int>((volume_word >> 8) & 0xFF);
+  if (nops <= 2) {
+    volume = (volume == 0) ? 8 : volume;
+    repeats = 1;
+  }
+  if (volume == 0) {
+    volume = 8;
+  }
+  if (repeats == 0) {
+    repeats = 1;
+  }
+  if (ver < 5) {
+    repeats = 1;
+    if (has_blorb_) {
+      for (const auto& loop : blorb_.loops) {
+        if (loop.number == static_cast<std::uint32_t>(number) && loop.repeats == 0) {
+          repeats = 255;
+          break;
+        }
+      }
+    }
+  }
+
+  if (number == 1 || number == 2) {
+    HostPort::SoundCommand bleep;
+    bleep.number = number;
+    bleep.effect = 2;
+    bleep.format = HostPort::SoundFormat::Bleep;
+    bleep.channel = HostPort::SoundChannel::Sample;
+    host_.sound_command(bleep);
+    return;
+  }
+
+  auto channel_of = [&](const BlorbSound* snd) {
+    if (snd == nullptr) {
+      return HostPort::SoundChannel::Sample;
+    }
+    switch (snd->kind) {
+      case BlorbSoundKind::Ogg:
+      case BlorbSoundKind::Mp3:
+      case BlorbSoundKind::Mod:
+      case BlorbSoundKind::Song:
+        return HostPort::SoundChannel::Music;
+      case BlorbSoundKind::Aiff:
+      case BlorbSoundKind::Unknown:
+        return HostPort::SoundChannel::Sample;
+    }
+    return HostPort::SoundChannel::Sample;
+  };
+  auto format_of = [&](const BlorbSound* snd) {
+    if (snd == nullptr) {
+      return HostPort::SoundFormat::Unknown;
+    }
+    switch (snd->kind) {
+      case BlorbSoundKind::Aiff:
+        return HostPort::SoundFormat::Aiff;
+      case BlorbSoundKind::Ogg:
+        return HostPort::SoundFormat::Ogg;
+      case BlorbSoundKind::Mp3:
+        return HostPort::SoundFormat::Mp3;
+      case BlorbSoundKind::Mod:
+        return HostPort::SoundFormat::Mod;
+      case BlorbSoundKind::Song:
+        return HostPort::SoundFormat::Song;
+      case BlorbSoundKind::Unknown:
+        return HostPort::SoundFormat::Unknown;
+    }
+    return HostPort::SoundFormat::Unknown;
+  };
+
+  if (number == 0 && (effect == 3 || effect == 4)) {
+    stop_all_sounds();
+    return;
+  }
+
+  const BlorbSound* snd = has_blorb_ ? blorb_.sound(static_cast<std::uint32_t>(number)) : nullptr;
+  const HostPort::SoundChannel channel = channel_of(snd);
+  PlayingSound& slot = (channel == HostPort::SoundChannel::Music) ? music_ : sample_;
+
+  HostPort::SoundCommand cmd;
+  cmd.number = number;
+  cmd.effect = effect;
+  cmd.volume = volume;
+  cmd.repeats = repeats;
+  cmd.channel = channel;
+  cmd.format = format_of(snd);
+  if (snd != nullptr) {
+    cmd.data = snd->bytes.data();
+    cmd.size = snd->bytes.size();
+  }
+
+  if (effect == 1) {
+    host_.sound_command(cmd);
+    return;
+  }
+  if (effect == 3 || effect == 4) {
+    if (slot.active && (number == 0 || slot.number == number)) {
+      host_.sound_command(cmd);
+      slot = PlayingSound{};
+    } else if (snd != nullptr) {
+      host_.sound_command(cmd);
+    }
+    return;
+  }
+
+  // Start. A new sound on this channel replaces the current one. The finish
+  // routine of the interrupted sound is not called.
+  if (slot.active) {
+    HostPort::SoundCommand halt;
+    halt.number = slot.number;
+    halt.effect = 3;
+    halt.channel = channel;
+    host_.sound_command(halt);
+    slot = PlayingSound{};
+  }
+  host_.sound_command(cmd);
+  if (snd != nullptr) {
+    slot.number = number;
+    slot.routine = routine;
+    slot.active = true;
   }
 }
 
