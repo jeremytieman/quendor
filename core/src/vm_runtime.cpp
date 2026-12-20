@@ -46,7 +46,6 @@ std::string to_lower_zscii(std::string s) {
 
 bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
   clear_score_cache();
-  story_image_ = story_bytes;
   const LoadResult r = load_story_bytes(mem_, std::move(story_bytes));
   if (!r.ok) {
     story_image_.clear();
@@ -66,6 +65,7 @@ bool Vm::load(std::vector<Byte> story_bytes, std::string* error_out) {
     return false;
   }
   header_ = r.header;
+  story_image_.assign(mem_.data(), mem_.data() + mem_.size());
   objects_.reset(&mem_, &header_);
   reset();
   return true;

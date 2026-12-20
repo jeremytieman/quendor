@@ -9,6 +9,7 @@ add_executable(quendor_tests
   test_tui_screen.cpp
   test_android_host.cpp
   test_session.cpp
+  test_loader_length.cpp
   ${CMAKE_SOURCE_DIR}/hosts/android/app/src/main/cpp/android_host.cpp
 )
 

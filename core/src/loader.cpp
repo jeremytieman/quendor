@@ -4,6 +4,20 @@
 
 namespace quendor {
 
+namespace {
+
+std::size_t version_max_bytes(int ver) {
+  if (ver >= 6) {
+    return 512u * 1024u;
+  }
+  if (ver >= 4) {
+    return 256u * 1024u;
+  }
+  return 128u * 1024u;
+}
+
+}  // namespace
+
 LoadResult load_story_bytes(Memory& mem, std::vector<Byte> bytes) {
   LoadResult r;
   if (bytes.size() < 64) {
@@ -11,7 +25,7 @@ LoadResult load_story_bytes(Memory& mem, std::vector<Byte> bytes) {
     return r;
   }
   try {
-    mem.load_image(std::move(bytes));
+    mem.load_image(bytes);
     r.header = parse_header(mem);
     if (r.header.static_memory < 64) {
       r.error = "static memory base < 64";
@@ -20,15 +34,35 @@ LoadResult load_story_bytes(Memory& mem, std::vector<Byte> bytes) {
     mem.set_static_base(r.header.static_memory);
 
     const int ver = static_cast<int>(r.header.version);
-    Address max_kb = 128;
-    if (ver >= 4 && ver <= 5) {
-      max_kb = 256;
-    } else if (ver >= 6) {
-      max_kb = 512;
+    const std::size_t disk = bytes.size();
+    std::size_t story_len = disk;
+    // Versions 3+ store a scaled length at $1A. Zero means the field is
+    // absent (early V3). A non-zero length is the story; extra disk bytes
+    // are padding and are not part of the image (spec §3.2–3.3, §7.4).
+    if (ver >= 3 && r.header.file_length != 0) {
+      const std::size_t claimed = r.header.file_length;
+      if (claimed < 64) {
+        r.error = "header file length is shorter than the header";
+        return r;
+      }
+      if (claimed > disk) {
+        r.error = "story truncated before header file length";
+        return r;
+      }
+      story_len = claimed;
     }
-    if (mem.size() > max_kb * 1024u) {
+    if (story_len > version_max_bytes(ver)) {
       r.error = "story exceeds version maximum length";
       return r;
+    }
+    if (r.header.static_memory > story_len) {
+      r.error = "static memory base past story length";
+      return r;
+    }
+    if (story_len < disk) {
+      bytes.resize(story_len);
+      mem.load_image(std::move(bytes));
+      mem.set_static_base(r.header.static_memory);
     }
     // High may overlap static; must not overlap dynamic (high_mark >= static_memory).
     if (r.header.high_memory < r.header.static_memory) {
