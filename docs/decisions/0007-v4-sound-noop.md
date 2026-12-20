@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| **Status** | Accepted |
+| **Status** | Superseded by 0010 when a host can play; still the silent-host behaviour |
 | **Date** | 2026-12-11 (PT) |
 | **Related** | V4 stage layer 2; `docs/spec/03b` §12; plan phase P6 |
 

@@ -415,10 +415,16 @@ void Vm::execute(const Instruction& insn, const Word* ops, int nops) {
         return;
       }
       case 20:  // input_stream — keyboard only in this stage
-      case 21:  // sound_effect — accepted and ignored (decision 0007)
         if (probe_active_) {
           end_probe();
         }
+        return;
+      case 21:  // sound_effect
+        if (probe_active_) {
+          end_probe();
+          return;
+        }
+        do_sound_effect(ops, nops);
         return;
       case 22:  // read_char
         do_read_char(insn, ops, nops);

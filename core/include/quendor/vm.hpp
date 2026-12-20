@@ -30,6 +30,11 @@ class Vm {
   [[nodiscard]] bool has_blorb() const noexcept { return has_blorb_; }
   [[nodiscard]] const BlorbFile& blorb() const noexcept { return blorb_; }
 
+  /// Host reports that a channel finished its requested repeats on its own.
+  /// A stop or a replacement does not call this. Version 5+ may then run the
+  /// finish routine that `sound_effect` stored for that channel.
+  void sound_finished(HostPort::SoundChannel channel);
+
   /// Soft restart: reload initial dynamic, empty stacks, preserve Flags2 bits 0–1.
   void restart();
 
@@ -146,6 +151,13 @@ class Vm {
   StoryHeader header_;
   bool has_blorb_ = false;
   BlorbFile blorb_{};
+  struct PlayingSound {
+    int number = 0;
+    Word routine = 0;
+    bool active = false;
+  };
+  PlayingSound sample_{};
+  PlayingSound music_{};
   Stack stack_;
   ObjectTable objects_;
   Address pc_ = 0;
@@ -313,6 +325,9 @@ class Vm {
   void reload_dynamic_from_story();
   void do_save(const Instruction& insn);
   void do_restore(const Instruction& insn);
+  void do_sound_effect(const Word* ops, int nops);
+  void stop_all_sounds();
+  [[nodiscard]] bool sound_resources_ready() const;
   /// V3: branch false. V4+: store 0. Does not stop the machine.
   void restore_soft_fail(const Instruction& insn, const std::string& why);
   void apply_branch_bytes(Address branch_pc, bool condition);

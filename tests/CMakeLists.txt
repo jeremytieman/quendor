@@ -13,6 +13,7 @@ add_executable(quendor_tests
   fixture_blorb.cpp
   test_blorb.cpp
   test_story_package.cpp
+  test_sound.cpp
   ${CMAKE_SOURCE_DIR}/hosts/android/app/src/main/cpp/android_host.cpp
 )
 

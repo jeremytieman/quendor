@@ -147,6 +147,26 @@ class HostPort {
 
   /// Non-fatal note (failed restore, and similar). Default discards.
   virtual void diagnostic(const std::string& message) { (void)message; }
+
+  /// True when this host can play Blorb samples or music, or at least bleep.
+  virtual bool sound_available() const { return false; }
+
+  enum class SoundChannel { Sample, Music };
+  enum class SoundFormat { Bleep, Aiff, Ogg, Mp3, Mod, Song, Unknown };
+
+  struct SoundCommand {
+    int number = 0;
+    int effect = 2;     // 1 prepare, 2 start, 3 stop, 4 finish with
+    int volume = 8;     // 1–8, or 255 for loudest
+    int repeats = 1;    // total plays; 255 means forever
+    SoundChannel channel = SoundChannel::Sample;
+    SoundFormat format = SoundFormat::Unknown;
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+  };
+
+  /// Prepare, start, stop, or unload a sound. Default ignores the request.
+  virtual void sound_command(const SoundCommand& command) { (void)command; }
 };
 
 /// Collects printed text into a string (tests / headless).
@@ -201,6 +221,9 @@ class StringHost final : public HostPort {
   std::string primed_line;
   std::vector<std::pair<std::string, std::vector<std::uint8_t>>> aux_files;
   std::string diagnostics;
+  bool sounds_enabled = false;
+  std::vector<SoundCommand> sound_commands;
+  std::vector<std::vector<std::uint8_t>> sound_payloads;
 
   void print_char(std::uint16_t zscii) override {
     if (zscii == 13) {
@@ -453,6 +476,21 @@ class StringHost final : public HostPort {
       diagnostics.push_back('\n');
     }
     diagnostics += message;
+  }
+
+  bool sound_available() const override { return sounds_enabled; }
+
+  void sound_command(const SoundCommand& command) override {
+    SoundCommand stored = command;
+    if (command.data != nullptr && command.size > 0) {
+      sound_payloads.emplace_back(command.data, command.data + command.size);
+      stored.data = sound_payloads.back().data();
+      stored.size = sound_payloads.back().size();
+    } else {
+      stored.data = nullptr;
+      stored.size = 0;
+    }
+    sound_commands.push_back(stored);
   }
 };
 
