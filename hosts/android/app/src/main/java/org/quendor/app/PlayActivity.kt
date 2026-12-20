@@ -222,13 +222,15 @@ class PlayActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        // onPause always pauses audio. Resume it even when a dialog or picker
+        // is still up; the keyboard guard below does not apply to playback.
+        model.resumeAudio()
         if (pickerOpen || dialog != null) {
             return
         }
         val reason = pendingShow ?: CommandInput.ShowWhen.Resume
         pendingShow = null
         requestIme(reason)
-        model.resumeAudio()
     }
 
     override fun onPause() {

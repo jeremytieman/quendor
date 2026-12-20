@@ -136,16 +136,22 @@ class SoundPlayer(
         val gen = ++sampleGeneration
         track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
             override fun onMarkerReached(track: AudioTrack) {
-                if (gen != sampleGeneration) {
-                    return
-                }
-                sampleRepeatsLeft -= 1
-                if (sampleRepeatsLeft > 0) {
-                    track.stop()
-                    track.reloadStaticData()
-                    track.play()
-                } else {
-                    stopChannel(CHANNEL_SAMPLE, notify = true)
+                synchronized(lock) {
+                    if (gen != sampleGeneration) {
+                        return
+                    }
+                    sampleRepeatsLeft -= 1
+                    if (sampleRepeatsLeft > 0) {
+                        track.stop()
+                        track.reloadStaticData()
+                        // A pause can land while this marker is running. Leave
+                        // the reloaded sample stopped until resume().
+                        if (!paused) {
+                            track.play()
+                        }
+                    } else {
+                        stopChannel(CHANNEL_SAMPLE, notify = true)
+                    }
                 }
             }
 
@@ -179,15 +185,19 @@ class SoundPlayer(
         musicRepeatsLeft = if (repeats >= 255) Int.MAX_VALUE else repeats
         val gen = ++musicGeneration
         player.setOnCompletionListener {
-            if (gen != musicGeneration) {
-                return@setOnCompletionListener
-            }
-            musicRepeatsLeft -= 1
-            if (musicRepeatsLeft > 0 && !player.isLooping) {
-                player.seekTo(0)
-                player.start()
-            } else if (!player.isLooping) {
-                stopChannel(CHANNEL_MUSIC, notify = true)
+            synchronized(lock) {
+                if (gen != musicGeneration) {
+                    return@setOnCompletionListener
+                }
+                musicRepeatsLeft -= 1
+                if (musicRepeatsLeft > 0 && !player.isLooping) {
+                    player.seekTo(0)
+                    if (!paused) {
+                        player.start()
+                    }
+                } else if (!player.isLooping) {
+                    stopChannel(CHANNEL_MUSIC, notify = true)
+                }
             }
         }
         try {
