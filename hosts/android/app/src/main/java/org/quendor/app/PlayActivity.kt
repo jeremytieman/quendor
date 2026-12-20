@@ -42,6 +42,16 @@ class PlayActivity : AppCompatActivity() {
     private var seenStarts = 0
     private var createdWithState = false
 
+    private val openCompanion = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickerOpen = false
+        if (uri == null) {
+            model.skipCompanion()
+            restoreImeAfterOverlay()
+            return@registerForActivityResult
+        }
+        model.openCompanion(uri)
+    }
+
     private val openStory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pickerOpen = false
         val dialogFollows = uri != null && model.hasStory.value == true
@@ -179,6 +189,11 @@ class PlayActivity : AppCompatActivity() {
                 binding.banner.text = message
             }
         }
+        model.askCompanion.observe(this) { ask ->
+            if (ask == true) {
+                showCompanionDialog()
+            }
+        }
         model.prompt.observe(this) { prompt ->
             when (prompt) {
                 null -> dismissPrompt(restoreIme = !isFinishing && !isChangingConfigurations)
@@ -237,6 +252,21 @@ class PlayActivity : AppCompatActivity() {
     override fun onStop() {
         model.persist()
         super.onStop()
+    }
+
+    private fun showCompanionDialog() {
+        showDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.companion_title)
+                .setMessage(R.string.companion_message)
+                .setPositiveButton(R.string.companion_pick) { _, _ ->
+                    model.dismissCompanionPrompt()
+                    pickerOpen = true
+                    ignoreHide = true
+                    openCompanion.launch(arrayOf("*/*"))
+                }
+                .setNegativeButton(R.string.companion_skip) { _, _ -> model.skipCompanion() },
+        )
     }
 
     private fun confirmReplace(uri: Uri) {

@@ -151,6 +151,7 @@ class Vm {
   StoryHeader header_;
   bool has_blorb_ = false;
   BlorbFile blorb_{};
+  std::vector<Byte> blorb_image_;
   struct PlayingSound {
     int number = 0;
     Word routine = 0;

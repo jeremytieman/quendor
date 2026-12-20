@@ -14,6 +14,8 @@ Numbered product / policy decisions that lock scope for implementers. These comp
 | [`0008-v5-screen-units-and-colours.md`](0008-v5-screen-units-and-colours.md) | V5 screen units, default colours, and capability bits | Accepted |
 | [`0009-v5-undo-and-revision.md`](0009-v5-undo-and-revision.md) | V5 undo slot, shift edge cases, and Standard 1.0 | Accepted |
 | [`0010-blorb-sound-channels.md`](0010-blorb-sound-channels.md) | Blorb sound channels and `sound_effect` | Accepted |
+| [`0011-linux-tui-audio-deferral.md`](0011-linux-tui-audio-deferral.md) | Linux TUI audio is deferred | Accepted |
+| [`0012-android-companion-blorb.md`](0012-android-companion-blorb.md) | Android companion Blorb under SAF | Accepted |
 
 ## Template
 

@@ -8,7 +8,7 @@
 namespace quendor {
 namespace {
 
-constexpr std::uint32_t kMaxBytes = 8u * 1024u * 1024u;
+constexpr std::uint32_t kMaxBytes = 32u * 1024u * 1024u;
 constexpr std::uint32_t kMaxFrames = 8192;
 constexpr std::uint32_t kMaxEval = 200000;
 constexpr char kMagic[4] = {'Q', 'S', 'E', 'S'};
@@ -17,6 +17,7 @@ constexpr std::uint16_t kSessionV2 = 2;
 constexpr std::uint16_t kSessionV3 = 3;
 constexpr std::uint16_t kSessionV4 = 4;
 constexpr std::uint16_t kSessionV5 = 5;
+constexpr std::uint16_t kSessionV6 = 6;
 
 class Wr {
  public:
@@ -111,7 +112,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
     set_error(error_out, story_image_.empty() ? "no story" : "session busy");
     return false;
   }
-  if (story_image_.size() > kMaxBytes || mem_.size() > kMaxBytes) {
+  if (story_image_.size() > kMaxBytes || mem_.size() > kMaxBytes || blorb_image_.size() > kMaxBytes) {
     set_error(error_out, "story too large");
     return false;
   }
@@ -130,7 +131,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
 
   Wr w;
   w.raw(kMagic, 4);
-  w.u16(kSessionV5);
+  w.u16(kSessionV6);
   w.blob(story_image_);
   w.u32(static_cast<std::uint32_t>(mem_.size()));
   w.raw(mem_.data(), mem_.size());
@@ -210,6 +211,7 @@ bool Vm::export_session(std::vector<Byte>& out, std::string* error_out) const {
   w.u8(static_cast<std::uint8_t>(screen_.upper_font));
   w.u16(static_cast<std::uint16_t>(screen_.lower_cursor_row));
   w.u16(static_cast<std::uint16_t>(screen_.lower_cursor_col));
+  w.blob(blorb_image_);
   out.swap(w.out);
   return true;
 }
@@ -230,7 +232,7 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
   }
   const std::uint16_t session_ver = r.u16();
   if (session_ver != kSessionV1 && session_ver != kSessionV2 && session_ver != kSessionV3 &&
-      session_ver != kSessionV4 && session_ver != kSessionV5) {
+      session_ver != kSessionV4 && session_ver != kSessionV5 && session_ver != kSessionV6) {
     set_error(error_out, "unsupported session");
     return false;
   }
@@ -410,6 +412,14 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
     pending_store = store == 1;
     have_v5_screen = true;
   }
+  std::vector<Byte> blorb_bytes;
+  if (session_ver >= kSessionV6) {
+    blorb_bytes = r.blob();
+    if (!r.ok) {
+      set_error(error_out, "bad session blorb");
+      return false;
+    }
+  }
   if (static_base > mem.size()) {
     set_error(error_out, "static base past end of memory");
     return false;
@@ -427,7 +437,9 @@ bool Vm::import_session(const std::vector<Byte>& blob, std::string* error_out) {
 
   // Parsed. load() replaces the machine; a failure here is reported as-is.
   std::string load_err;
-  if (!load(story, &load_err)) {
+  const bool loaded = blorb_bytes.empty() ? load(story, &load_err)
+                                          : load_with_blorb(story, blorb_bytes, &load_err);
+  if (!loaded) {
     set_error(error_out, load_err.empty() ? "session story failed to load" : load_err);
     return false;
   }

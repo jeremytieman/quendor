@@ -28,8 +28,10 @@ class AndroidHost final : public HostPort {
   /// Timed line input. Return 1 and fill `out`, -1 on timeout, 0 if cancelled.
   /// `terminator` is the ZSCII code that ended the line (13 when the player pressed Enter).
   using LineFn = std::function<int(std::string& out, std::uint16_t& terminator, int timeout_tenths)>;
+  using SoundFn = std::function<void(const SoundCommand& command)>;
   KeyFn key_fn;
   LineFn line_fn;
+  SoundFn sound_fn;
 
   void print_char(std::uint16_t zscii) override;
   void draw_status(const std::string& left, const std::string& right) override;
@@ -55,6 +57,8 @@ class AndroidHost final : public HostPort {
   bool restore_quetzal(std::vector<std::uint8_t>& out) override;
   void fatal(const std::string& message) override;
   void diagnostic(const std::string& message) override;
+  bool sound_available() const override;
+  void sound_command(const SoundCommand& command) override;
 
   [[nodiscard]] std::string take_prefill();
   /// Terminating characters for the read in progress. A 255 in the story table

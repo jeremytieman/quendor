@@ -1,6 +1,7 @@
 #include "fixture_blorb.hpp"
 #include "fixture_v4.hpp"
 
+#include "quendor/aiff.hpp"
 #include "quendor/host_port.hpp"
 #include "quendor/vm.hpp"
 
@@ -167,6 +168,13 @@ void test_v3_loop_chunk() {
   expect(forever, "V3 Loop value 0 repeats the sample forever");
 }
 
+void test_aiff_decode() {
+  const auto form = quendor::test::make_aiff_form(1, 2, 16, 22050, {0x00, 0x10, 0xFF, 0xF0});
+  const auto pcm = quendor::decode_aiff(form.data(), form.size());
+  expect(pcm.ok && pcm.channels == 1 && pcm.sample_rate == 22050, "synthetic AIFF decodes");
+  expect(pcm.samples.size() == 2 && pcm.samples[0] == 0x0010, "AIFF 16-bit samples are big-endian");
+}
+
 void test_stop_all() {
   auto story = sound_story(5);
   story.at(0x0700);
@@ -195,6 +203,7 @@ int run_sound_tests() {
   test_sample_and_music_channels();
   test_replace_does_not_callback();
   test_v3_loop_chunk();
+  test_aiff_decode();
   test_stop_all();
   return g_fail;
 }

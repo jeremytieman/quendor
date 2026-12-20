@@ -45,6 +45,7 @@ bool parse_story_header(const std::vector<Byte>& story, StoryHeader& header, std
 
 StoryPackage from_blorb(std::vector<Byte> bytes) {
   StoryPackage pkg;
+  pkg.blorb_bytes = bytes;
   pkg.blorb = parse_blorb(bytes);
   if (!pkg.blorb.ok) {
     pkg.error = pkg.blorb.error;
@@ -133,6 +134,7 @@ StoryPackage attach_companion_blorb(std::vector<Byte> story, std::vector<Byte> b
     pkg.error = "story bytes are a Blorb; open the container alone";
     return pkg;
   }
+  pkg.blorb_bytes = blorb_bytes;
   pkg.blorb = parse_blorb(blorb_bytes);
   if (!pkg.blorb.ok) {
     pkg.error = pkg.blorb.error;

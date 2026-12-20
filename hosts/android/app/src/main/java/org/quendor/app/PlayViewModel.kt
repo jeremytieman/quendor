@@ -42,8 +42,12 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     val upperText = MutableLiveData("")
     val banner = MutableLiveData<String?>(null)
     val prompt = MutableLiveData<Prompt?>(null)
+    val askCompanion = MutableLiveData(false)
 
     private val engine = QuendorEngine()
+    private val sounds = SoundPlayer(app.cacheDir) { channel ->
+        vm.post { engine.soundFinished(channel) }
+    }
     private val thread = HandlerThread("quendor-vm")
     private val main = Handler(Looper.getMainLooper())
     private val vm: Handler
@@ -86,6 +90,18 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 override fun awaitedLine(): String = awaitedLineText
 
                 override fun awaitedLineTerminator(): Int = submittedTerminator
+
+                override fun playSound(
+                    number: Int,
+                    effect: Int,
+                    volume: Int,
+                    repeats: Int,
+                    channel: Int,
+                    format: Int,
+                    data: ByteArray?,
+                ) {
+                    sounds.play(number, effect, volume, repeats, channel, format, data)
+                }
             })
             ready = true
         } catch (error: Throwable) {
@@ -282,46 +298,121 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         vm.post {
+            sounds.release()
             engine.destroy()
             thread.quitSafely()
         }
     }
 
     private fun readAndOpen(uri: Uri) {
+        val bytes = readUri(uri) ?: return
+        if (StoryKind.looksLikeBlorb(bytes)) {
+            openOnVm(bytes, null)
+            return
+        }
+        if (!StoryKind.looksLikeStory(bytes)) {
+            main.post { banner.value = text(R.string.story_not_zmachine) }
+            return
+        }
+        val companion = findCompanion(uri)
+        if (companion != null) {
+            openOnVm(bytes, companion)
+            return
+        }
+        pendingStory = bytes
+        openOnVm(bytes, null)
+        main.post { askCompanion.value = true }
+    }
+
+    fun openCompanion(uri: Uri) {
+        val story = pendingStory
+        vm.post {
+            val blorb = readUri(uri) ?: return@post
+            if (story == null) {
+                return@post
+            }
+            openOnVm(story, blorb)
+            pendingStory = null
+        }
+    }
+
+    fun dismissCompanionPrompt() {
+        askCompanion.value = false
+    }
+
+    fun skipCompanion() {
+        pendingStory = null
+        askCompanion.value = false
+    }
+
+    private var pendingStory: ByteArray? = null
+
+    private fun readUri(uri: Uri): ByteArray? {
         val resolver = getApplication<Application>().contentResolver
         val size = querySize(uri)
         if (size != null && size > MAX_STORY) {
             main.post { banner.value = text(R.string.story_too_large) }
-            return
+            return null
         }
         val read = try {
             resolver.openInputStream(uri)?.use { StoryBytes.readCapped(it, MAX_STORY) }
         } catch (_: Exception) {
             null
         }
-        when (read) {
-            null -> main.post { banner.value = text(R.string.open_failed) }
-            StoryBytes.Result.TooLarge -> main.post { banner.value = text(R.string.story_too_large) }
-            is StoryBytes.Result.Ok -> openIfSupported(read.data)
+        return when (read) {
+            null -> {
+                main.post { banner.value = text(R.string.open_failed) }
+                null
+            }
+            StoryBytes.Result.TooLarge -> {
+                main.post { banner.value = text(R.string.story_too_large) }
+                null
+            }
+            is StoryBytes.Result.Ok -> read.data
         }
     }
 
-    private fun openIfSupported(bytes: ByteArray) {
-        if (bytes.isEmpty()) {
-            main.post { banner.value = text(R.string.story_not_zmachine) }
-            return
-        }
-        val version = bytes[0].toInt() and 0xFF
-        if (!QuendorEngine.storyVersionAccepted(version)) {
-            val message = if (version in 4..8) {
-                text(R.string.story_version, version)
-            } else {
-                text(R.string.story_not_zmachine)
+    /** SAF grants one document. A sibling URI is tried; many providers refuse it. */
+    private fun findCompanion(uri: Uri): ByteArray? {
+        val name = queryName(uri) ?: return null
+        val resolver = getApplication<Application>().contentResolver
+        val docId = try {
+            android.provider.DocumentsContract.getDocumentId(uri)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        for (sibling in StoryKind.companionNames(name)) {
+            val siblingId = StoryKind.siblingDocumentId(docId, sibling) ?: continue
+            val siblingUri = try {
+                android.provider.DocumentsContract.buildDocumentUri(uri.authority, siblingId)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val bytes = try {
+                resolver.openInputStream(siblingUri)?.use { StoryBytes.readCapped(it, MAX_STORY) }
+            } catch (_: Exception) {
+                null
             }
-            main.post { banner.value = message }
-            return
+            if (bytes is StoryBytes.Result.Ok && StoryKind.looksLikeBlorb(bytes.data)) {
+                return bytes.data
+            }
         }
-        openOnVm(bytes)
+        return null
+    }
+
+    private fun queryName(uri: Uri): String? {
+        val resolver = getApplication<Application>().contentResolver
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                return null
+            }
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index < 0 || cursor.isNull(index)) {
+                return null
+            }
+            return cursor.getString(index)
+        }
+        return null
     }
 
     private fun querySize(uri: Uri): Long? {
@@ -419,8 +510,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun openOnVm(bytes: ByteArray) {
-        val err = engine.load(bytes)
+    private fun openOnVm(bytes: ByteArray, blorb: ByteArray?) {
+        sounds.release()
+        val err = if (blorb != null) engine.loadWithBlorb(bytes, blorb) else engine.load(bytes)
         if (err != null) {
             val previous = store.readSession()
             val restored = previous != null && engine.importSession(previous) == null
@@ -438,7 +530,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
         log.replace("")
         spanMarks.clear()
-        val version = bytes[0].toInt() and 0xFF
+        val version = engine.storyVersion()
         if (version >= 4) {
             engine.configureV4(lines = 24, cols = 40)
         }
@@ -693,7 +785,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        const val MAX_STORY = 1024 * 1024
+        const val MAX_STORY = 32 * 1024 * 1024
         private const val PREF_SAVE = "last_save"
     }
 }
