@@ -506,6 +506,9 @@ class PlayActivity : AppCompatActivity() {
             button.text = label
             button.isAllCaps = false
             button.visibility = View.GONE
+            // Same as Send: a tap must not take focus from the command field.
+            button.isFocusable = false
+            button.isFocusableInTouchMode = false
             button.setOnClickListener { pressNav(code) }
             navButtons.add(button to code)
             binding.navKeys.addView(button)
@@ -615,10 +618,8 @@ class PlayActivity : AppCompatActivity() {
     private fun scrollIfNearEnd() {
         val scroll = binding.storyScroll
         val child = binding.story
-        val slack = scroll.height.coerceAtLeast(1)
-        val distance = child.bottom - (scroll.scrollY + scroll.height)
-        if (distance < slack * 2) {
-            scroll.fullScroll(View.FOCUS_DOWN)
+        if (CommandInput.isTranscriptNearEnd(scroll.scrollY, scroll.height, child.bottom)) {
+            CommandInput.scrollTranscriptToEnd(scroll)
         }
     }
 

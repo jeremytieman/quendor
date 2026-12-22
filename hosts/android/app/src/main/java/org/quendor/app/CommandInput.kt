@@ -3,6 +3,7 @@ package org.quendor.app
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.ScrollView
 import androidx.core.view.WindowInsetsCompat
 
 /**
@@ -52,6 +53,29 @@ object CommandInput {
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         val pad = contentPadding(bars.left, bars.top, bars.right, bars.bottom, ime.bottom)
         view.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+    }
+
+    /**
+     * True when the transcript is already showing the latest text, or close
+     * enough that a new line should keep following the end.
+     */
+    fun isTranscriptNearEnd(scrollY: Int, viewportHeight: Int, childBottom: Int): Boolean {
+        val slack = viewportHeight.coerceAtLeast(1)
+        return childBottom - (scrollY + viewportHeight) < slack * 2
+    }
+
+    /** Scroll offset that puts the last line of [childBottom] on screen. */
+    fun transcriptEndScrollY(childBottom: Int, viewportHeight: Int): Int =
+        (childBottom - viewportHeight).coerceAtLeast(0)
+
+    /**
+     * Follow the latest story text. [ScrollView.fullScroll] also moves focus
+     * to the selectable transcript, which drops the command field as soon as
+     * a tap opens the keyboard and the window lifts.
+     */
+    fun scrollTranscriptToEnd(scroll: ScrollView) {
+        val child = scroll.getChildAt(0) ?: return
+        scroll.scrollTo(0, transcriptEndScrollY(child.bottom, scroll.height))
     }
 
     /**
