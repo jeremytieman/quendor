@@ -273,4 +273,17 @@ class CommandInputTest {
             CommandInput.savedImeVisible(wanted = false, fieldFocused = true, hiddenByUser = false),
         )
     }
+
+    @Test
+    fun transcriptFollowsTheEndWhenAlreadyNearIt() {
+        assertTrue(CommandInput.isTranscriptNearEnd(scrollY = 800, viewportHeight = 400, childBottom = 1200))
+        assertTrue(CommandInput.isTranscriptNearEnd(scrollY = 0, viewportHeight = 400, childBottom = 500))
+        assertFalse(CommandInput.isTranscriptNearEnd(scrollY = 0, viewportHeight = 400, childBottom = 2000))
+    }
+
+    @Test
+    fun transcriptEndOffsetPutsTheLastLineOnScreen() {
+        assertEquals(0, CommandInput.transcriptEndScrollY(childBottom = 300, viewportHeight = 400))
+        assertEquals(800, CommandInput.transcriptEndScrollY(childBottom = 1200, viewportHeight = 400))
+    }
 }
